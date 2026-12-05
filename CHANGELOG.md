@@ -10,3 +10,15 @@
 - Added SOLIDWORKS installation/running/STA COM/document probe; modelling and Maker remain unverified.
 - Added dark/light, compact and always-on-top workspace, inspector, diagnostics, direct benchmark controls and local bridge setup.
 - Added automated protocol, persistence, permission, recovery-policy and real Electron smoke checks. Real Codex tool/stream smoke passed; native CAD benchmark explicitly skipped without a bridge.
+
+### Live integration qualification
+
+- Installed the hash-verified official FreeCAD 26.3 portable build with user approval.
+- Passed direct and real Codex-driven native 100/120 mm mounting-plate benchmarks, constrained sketches, independent BRep measurements and STEP round trips.
+- Passed live restore preserving the original 120 mm document and opening a distinct valid 100 mm copy; preserved editable native reference files.
+- Installed the addon in the detected FreeCAD profile and validated real geometry through desktop IPC/controller/broker.
+- Corrected new-document agent guidance and structured HTTP rejection handling.
+- Added readable validation checklists and parameter measurements.
+- Fixed a Chromium scrolling-Promise/React effect cleanup crash found by the full live chat test; added an offline streamed-message renderer regression check.
+- Passed the complete desktop chat with Plan first write approvals, Codex, native FreeCAD modelling, follow-up, validation and STEP exports.
+- Diagnosed SOLIDWORKS Student Edition COM attachment followed by a dispatch failure; modelling remains disabled.

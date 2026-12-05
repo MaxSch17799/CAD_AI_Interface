@@ -24,11 +24,11 @@ GitHub API metadata reported FreeCAD MCP last pushed 2026-11-29 and SolidWorks M
 
 ## Feasibility evidence
 
-The installed Codex `0.162.0-alpha.17.2` completed a real handshake, authentication check, model discovery, streamed turn and dynamic-tool response. This establishes provider transport feasibility, not CAD correctness. FreeCAD was absent. SOLIDWORKS 2025 executable `33.3.0.0092` and COM registration were detected; the application was not initially running. No Maker edition identity was established. Registration and an upstream compatibility claim do not prove external automation works on this machine.
+The installed Codex `0.162.0-alpha.17.2` completed a real handshake, authentication check, model discovery, streamed turn and dynamic-tool response. With user approval, the official FreeCAD 26.3 portable build was hash-verified and installed per user. Direct and Codex-driven native 100/120 mm plate benchmarks, STEP round trips, checkpoint restoration and desktop-to-CAD validation passed. SOLIDWORKS 2025 `33.3.0.0092` attached to its running COM object but revision dispatch failed with `TYPE_E_ELEMENTNOTFOUND`; its window identifies Student Edition. No Maker compatibility or SOLIDWORKS modelling is established.
 
 ## Highest risks and next experiments
 
-1. Run the exact native mounting-plate and 120 mm follow-up benchmark in installed FreeCAD; verify constraints, fillet edge selection, STEP round trip and checkpoint restoration.
+1. Expand the passing FreeCAD reference test to document lifetime changes, restart/autostart recovery, interruption and additional model families.
 2. Verify COM attachment in the user's licensed SOLIDWORKS edition, identify conventional versus Connected/Maker, then run upstream self-tests on scratch documents only.
 3. Keep experimental Codex dynamic-tool compatibility tested against generated local schemas. Provide the stable MCP path when the App Server changes.
 4. Verify document lifetime identity, timeout recovery and native-operation completion before extending to general user documents or assemblies.

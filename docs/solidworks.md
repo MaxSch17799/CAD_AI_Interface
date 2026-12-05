@@ -4,7 +4,7 @@ The initial adapter is read-only. It detects COM registration and running proces
 
 Run SOLIDWORKS using your own licensed installation, then choose **Check connections** or `npm run diagnose`. The PowerShell script uses a process-local execution-policy bypass solely to run the repository probe; it does not change Windows policy. COM calls have a 15-second process timeout because CAD modal dialogs can block automation.
 
-Detected initially: SOLIDWORKS 2025 `33.3.0.0092`, installed and COM-registered, not running. No COM attachment, native modelling, export or Maker result is implied by that finding.
+Detected: SOLIDWORKS 2025 `33.3.0.0092`, installed and COM-registered. After a read-only launch, running-object attachment succeeded, but `RevisionNumber` dispatch failed with `0x8002802B TYPE_E_ELEMENTNOTFOUND`. The window identifies Student Edition. It is not ready; no document was created, modified or exported. This is not a Maker result. Investigate typelib registration and edition/startup context before enabling operations; no elevated registration repair was attempted.
 
 The next modelling implementation should adapt [hjbaard/SolidWorks-MCP](https://github.com/hjbaard/SolidWorks-MCP) (MIT) behind the canonical broker rather than rewriting its full COM tool layer. Before enabling tools, establish correct document routing, STA ownership, scratch-document checkpoints, early-bound API compatibility and explicit metres/radians conversion. Native undo is not a complete assembly backup.
 

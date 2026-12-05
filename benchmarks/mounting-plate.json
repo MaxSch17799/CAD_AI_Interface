@@ -33,5 +33,5 @@
   "linearToleranceMm": 0.00001,
   "volumeRelativeTolerance": 0.0000001,
   "structuralStrength": "not_evaluated",
-  "liveResult": "not_run: FreeCAD unavailable"
+  "liveResult": "passed: direct and Codex-driven FreeCAD 26.3, 100/120 mm geometry, STEP round trips and restore; see docs/validation-2026-12-05.md"
 }

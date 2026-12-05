@@ -38,7 +38,7 @@ The generated development installer is unsigned and has no automatic updater. Bu
 6. Select **Build the reference plate**, send the instruction, approve the concrete tools, and inspect measured validation. Follow with “Increase the plate length to 120 mm while maintaining original hole offsets, width, thickness and corner radius.”
 7. Export STEP or restore a recovery checkpoint from the inspector. Restore opens a separate native document and retains the original. Cancellation does not roll back changes.
 
-No live native CAD geometry has been validated yet. See [STATUS.md](STATUS.md) for precise evidence and limitations. The application never inserts a fake connected CAD session when software is unavailable.
+The reference workflow passed against **FreeCAD 26.3 and real Codex**, including both constrained native models, measured geometry, STEP round trips and checkpoint recovery. See [validation evidence](docs/validation-2026-12-05.md) and [STATUS.md](STATUS.md) for scope and limitations. Unavailable CAD is never represented as a fake connected session. See [local setup](docs/local-setup.md) for the portable installation configured on this machine.
 
 ## Verification
 

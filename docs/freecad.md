@@ -1,6 +1,6 @@
 # FreeCAD setup and native reference workflow
 
-FreeCAD is a separate installation. The bridge must run inside its GUI process, not system Python. Live support is not verified yet on this development machine. Pure policy tests do not establish geometry support.
+FreeCAD is a separate installation. The bridge runs inside its GUI process, not system Python. The reference plate, length edit, constraints, numerical validation, STEP round trips and recovery passed live on FreeCAD 26.3. See [evidence](validation-2026-12-05.md). Pure policy tests alone do not establish geometry support.
 
 ## Guided addon setup
 
@@ -17,7 +17,7 @@ import cad_copilot_bridge
 cad_copilot_bridge.start(workspace=r'C:\CAD-output', token='your-local-random-secret')
 ```
 
-Configure the same token/origin in desktop Settings. User-entered token overrides currently last for the application run; guided setup uses the persisted encrypted application token. Stop with `cad_copilot_bridge.stop()` from the GUI console. Native operations cannot safely be interrupted mid-call.
+Configure the same token/origin in desktop Settings. Tokens entered there are persisted using Windows-backed secure storage; guided setup uses that same token. Stop with `cad_copilot_bridge.stop()` from the GUI console. Native operations cannot safely be interrupted mid-call.
 
 ## Typed protocol
 
