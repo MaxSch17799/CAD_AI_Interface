@@ -40,7 +40,7 @@ export class Controller {
     sessions: [],
     providers: [],
     platform: process.platform,
-    appVersion: "0.1.0",
+    appVersion: "0.2.0",
     python: "Not probed; FreeCAD uses its own embedded Python.",
     timestamp: "",
   };
@@ -430,6 +430,11 @@ export class Controller {
     if (this.busy)
       await new Promise<void>((resolve) => this.idleWaiters.push(resolve));
     await this.provider.dispose();
+    await Promise.all(
+      this.adapters.map((adapter) =>
+        "dispose" in adapter ? adapter.dispose() : Promise.resolve(),
+      ),
+    );
     this.store.close();
   }
 }

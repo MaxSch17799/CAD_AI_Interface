@@ -5,13 +5,16 @@ import { resolve } from "node:path";
 const codex = new CodexProvider({
   executable: process.env.CAD_COPILOT_CODEX_PATH || "codex",
 });
+const solidworks = new SolidworksAdapter(
+  resolve("bridges/solidworks/probe.ps1"),
+);
 const results = await Promise.allSettled([
   codex.probe(),
   new FreecadAdapter({
     url: process.env.CAD_COPILOT_FREECAD_URL || "http://127.0.0.1:9876",
     token: process.env.CAD_COPILOT_TOKEN || "",
   }).probe(),
-  new SolidworksAdapter(resolve("bridges/solidworks/probe.ps1")).probe(),
+  solidworks.probe(),
 ]);
 for (let i = 0; i < results.length; i++)
   console.log(
@@ -22,3 +25,4 @@ for (let i = 0; i < results.length; i++)
     ),
   );
 await codex.dispose();
+await solidworks.dispose();
