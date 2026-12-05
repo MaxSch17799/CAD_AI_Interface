@@ -34,14 +34,22 @@ export class FreecadAdapter implements CadAdapter {
       signal: AbortSignal.timeout(body ? 180000 : 4000),
       redirect: "error",
     });
-    if (!response.ok)
-      throw new Error(
-        `FreeCAD bridge returned HTTP ${response.status}. Check its token and diagnostics.`,
-      );
     const value = await response.text();
     if (value.length > 8_000_000)
       throw new Error("Bridge response exceeded 8 MB.");
-    return JSON.parse(value);
+    const parsed = JSON.parse(value) as {
+      ok?: boolean;
+      error?: { code?: string; message?: string };
+    };
+    if (!response.ok) {
+      // An authenticated structured rejection has a known not-started outcome.
+      if (body && parsed.ok === false && typeof parsed.error?.code === "string")
+        return parsed;
+      throw new Error(
+        `FreeCAD bridge returned HTTP ${response.status}: ${parsed.error?.message ?? "Check its token and diagnostics."}`,
+      );
+    }
+    return parsed;
   }
   async probe(): Promise<CadSession[]> {
     try {

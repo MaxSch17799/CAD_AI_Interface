@@ -46,6 +46,35 @@ try {
     () => document.documentElement.dataset.theme === "dark",
   );
   await page.screenshot({ path: "artifacts/desktop-dark.png" });
+  // Offline stream fixture: exercise the real preload/event/render path without AI quota or CAD.
+  const fixture = await page.evaluate(() => window.cadCopilot.snapshot());
+  fixture.projects.find((p) => p.id === fixture.activeProjectId).messages = [
+    {
+      id: "offline-stream",
+      role: "assistant",
+      text: "Offline stream",
+      createdAt: new Date().toISOString(),
+    },
+  ];
+  await app.evaluate(
+    ({ BrowserWindow }, snapshot) =>
+      BrowserWindow.getAllWindows()[0].webContents.send("app:event", {
+        type: "snapshot",
+        snapshot,
+      }),
+    fixture,
+  );
+  await page.getByText("Offline stream", { exact: true }).waitFor();
+  await app.evaluate(
+    ({ BrowserWindow }, projectId) =>
+      BrowserWindow.getAllWindows()[0].webContents.send("app:event", {
+        type: "text",
+        projectId,
+        delta: " continued",
+      }),
+    fixture.activeProjectId,
+  );
+  await page.getByText("Offline stream continued", { exact: true }).waitFor();
   if (errors.length) throw new Error(errors.join("\n"));
   writeFileSync(
     "artifacts/desktop-smoke.json",

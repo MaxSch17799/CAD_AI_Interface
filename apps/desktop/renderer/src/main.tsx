@@ -31,6 +31,7 @@ import type {
   AppSettings,
   Operation,
   ToolResult,
+  ValidationCheck,
 } from "../../../../packages/shared-types/src";
 import { ACCEPTANCE_PLATE } from "../../../../packages/shared-types/src";
 import "./styles.css";
@@ -43,6 +44,78 @@ declare global {
   }
 }
 const api = window.cadCopilot;
+function ToolOutput({ result }: { result: ToolResult }) {
+  const data = result.data as
+    | {
+        validation?: { checks?: ValidationCheck[] };
+        checks?: ValidationCheck[];
+        parameters?: Record<string, number>;
+        features?: { id: string; name: string; type: string }[];
+        path?: string;
+      }
+    | undefined;
+  const checks = data?.validation?.checks ?? data?.checks;
+  return (
+    <div className="tool-result">
+      <h3>{result.ok ? "CAD tool result" : "Tool reported an error"}</h3>
+      {!result.ok && <p className="small">{result.error?.message}</p>}
+      {data?.parameters && (
+        <dl className="parameter-readout">
+          {Object.entries(data.parameters).map(([name, value]) => (
+            <div key={name}>
+              <dt>{name.replace(/([A-Z])/g, " $1")}</dt>
+              <dd>{value} mm</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {checks && (
+        <div className="validation-checks">
+          {checks.map((check, index) => (
+            <div key={index} className={`validation-check ${check.status}`}>
+              <span>
+                {check.status === "passed" ? (
+                  <Check size={13} />
+                ) : check.status === "failed" ? (
+                  <AlertTriangle size={13} />
+                ) : (
+                  <span className="dot" />
+                )}
+              </span>
+              <div>
+                <strong>{check.requirement}</strong>
+                <small>
+                  {check.status.replace(/_/g, " ")}
+                  {typeof check.measured === "number"
+                    ? ` · ${Number(check.measured.toFixed(5))}`
+                    : ""}
+                </small>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {data?.features && (
+        <div className="native-features">
+          {data.features.map((feature) => (
+            <div key={feature.id}>
+              <Layers size={12} />
+              <span>
+                {feature.name}
+                <small>{feature.type}</small>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {data?.path && <p className="small export-path">Saved: {data.path}</p>}
+      <details open={!checks && !data?.features}>
+        <summary>Detailed tool response</summary>
+        <pre>{JSON.stringify(result, null, 2)}</pre>
+      </details>
+    </div>
+  );
+}
 const acceptance =
   "Create a native parametric mounting plate with dimensions of 100 mm × 80 mm × 5 mm. Use four Ø5.5 mm clearance holes positioned 10 mm from the adjacent edges. Add R5 fillets to the four outer vertical corners. Use a sensible, editable feature tree and constrained sketches. Verify all dimensions, confirm the model is a valid solid and export it as a STEP file.";
 function App() {
@@ -92,14 +165,14 @@ function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = snapshot?.settings.theme ?? "dark";
   }, [snapshot?.settings.theme]);
-  useEffect(
-    () => end.current?.scrollIntoView({ behavior: "smooth" }),
-    [
-      snapshot?.projects
-        .find((p) => p.id === snapshot.activeProjectId)
-        ?.messages.at(-1)?.text,
-    ],
-  );
+  useEffect(() => {
+    // Some Chromium versions return a Promise here; effects must not return it as cleanup.
+    end.current?.scrollIntoView({ behavior: "smooth" });
+  }, [
+    snapshot?.projects
+      .find((p) => p.id === snapshot.activeProjectId)
+      ?.messages.at(-1)?.text,
+  ]);
   if (!snapshot)
     return (
       <div className="loading">
@@ -736,16 +809,7 @@ function App() {
                       Export STEP
                     </button>
                   </details>
-                  {result && (
-                    <div className="tool-result">
-                      <h3>
-                        {result.ok
-                          ? "CAD tool result"
-                          : "Tool reported an error"}
-                      </h3>
-                      <pre>{JSON.stringify(result, null, 2)}</pre>
-                    </div>
-                  )}
+                  {result && <ToolOutput result={result} />}
                   <div className="rule" />
                   <h3>Recovery checkpoints</h3>
                   {project.operations

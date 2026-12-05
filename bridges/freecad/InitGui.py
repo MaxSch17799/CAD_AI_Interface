@@ -19,3 +19,17 @@ def _start_cad_copilot():
 
 
 QtCore.QTimer.singleShot(2000, _start_cad_copilot)
+
+
+# FreeCAD's addon manager expects declared workbenches to register a class.
+class CADCopilotWorkbench(Workbench):
+    MenuText = 'CAD Copilot'
+    ToolTip = 'Authenticated local bridge for the standalone CAD Copilot application'
+    def Initialize(self):
+        pass
+    def GetClassName(self):
+        return 'Gui::PythonWorkbench'
+
+
+import FreeCADGui
+FreeCADGui.addWorkbench(CADCopilotWorkbench())

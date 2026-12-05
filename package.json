@@ -32,7 +32,13 @@
     "extraResources": [
       {
         "from": "bridges",
-        "to": "bridges"
+        "to": "bridges",
+        "filter": [
+          "**/*",
+          "!**/tests/**",
+          "!**/__pycache__/**",
+          "!**/*.pyc"
+        ]
       }
     ],
     "win": {

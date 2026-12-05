@@ -11,6 +11,28 @@ async function localServer(handler: RequestListener) {
 const close = (s: Server) =>
   new Promise<void>((resolve) => s.close(() => resolve()));
 describe("FreeCAD client transport (local test server; no CAD)", () => {
+  it("preserves a structured not-started rejection instead of marking its outcome unknown", async () => {
+    const { server, url } = await localServer((_req, res) => {
+      res.statusCode = 400;
+      res.end(
+        JSON.stringify({
+          ok: false,
+          error: { code: "INVALID_BINDING", message: "No document exists" },
+        }),
+      );
+    });
+    try {
+      const result = await new FreecadAdapter({ url, token: "test" }).execute({
+        operation: "validate_plate",
+        arguments: {},
+        binding: { sessionId: "freecad:123", documentId: "__new__" },
+        taskId: "task",
+      });
+      expect(result.error?.code).toBe("INVALID_BINDING");
+    } finally {
+      await close(server);
+    }
+  });
   it("rejects remote origins and credentials before communication", () => {
     for (const url of [
       "http://example.org",

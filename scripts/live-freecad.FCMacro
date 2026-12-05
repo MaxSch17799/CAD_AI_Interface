@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import FreeCAD
 
 repository=Path(os.environ['CAD_COPILOT_REPO'])
 config=json.loads((repository/'.cad-copilot'/'live-test.json').read_text('utf-8-sig'))
