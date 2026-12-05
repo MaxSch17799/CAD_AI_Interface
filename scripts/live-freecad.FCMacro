@@ -1,0 +1,17 @@
+# Integration harness executed by the real FreeCAD GUI. No user documents are opened.
+import json
+import os
+from pathlib import Path
+import sys
+
+repository=Path(os.environ['CAD_COPILOT_REPO'])
+config=json.loads((repository/'.cad-copilot'/'live-test.json').read_text('utf-8-sig'))
+sys.path.insert(0,str(repository/'bridges'/'freecad'))
+try:
+    import cad_copilot_bridge
+    cad_copilot_bridge.start(workspace=config['workspace'],token=config['token'])
+    (repository/'artifacts'/'freecad-startup.json').write_text(json.dumps(dict(ok=True,version=FreeCAD.Version(),userData=FreeCAD.getUserAppDataDir())),encoding='utf8')
+except Exception as exc:
+    import traceback
+    (repository/'artifacts'/'freecad-startup.json').write_text(json.dumps(dict(ok=False,error=str(exc),traceback=traceback.format_exc())),encoding='utf8')
+    raise

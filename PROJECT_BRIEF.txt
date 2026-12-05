@@ -1,0 +1,1950 @@
+# Project: Universal AI CAD Engineering Assistant
+
+## 1. Project objective
+
+Develop a professional, standalone Windows desktop application that acts as a universal AI-powered CAD and mechanical engineering assistant.
+
+The application should allow users to communicate with AI agents through natural language, voice, images, technical drawings, documents and direct CAD geometry selections. The AI should be capable of autonomously creating, modifying, inspecting, analysing and validating native CAD models inside existing CAD software.
+
+The application should initially support:
+
+**CAD programs:**
+- FreeCAD
+- SolidWorks, including SOLIDWORKS Connected for Makers where technically supported
+
+**AI agents:**
+- OpenAI Codex (primary integration and highest initial priority)
+- Anthropic Claude Code
+
+The architecture must be modular and extensible so that additional CAD programs, AI agents, cloud-based LLMs and locally hosted LLMs can be added in the future without fundamentally redesigning the application.
+
+Potential future integrations include Autodesk Fusion, Siemens NX, CATIA, Onshape, Inventor, Creo, CadQuery, build123d, Gemini, Ollama and LM Studio.
+
+Use "CAD Copilot" as a temporary internal project name. Keep the application name, branding and icons configurable so they can be changed later.
+
+The long-term objective is not merely text-to-CAD generation, but a comprehensive AI-assisted mechanical engineering workspace.
+
+---
+
+## 2. General development instructions
+
+Act as a senior software architect, full-stack developer, CAD automation engineer, AI integration specialist and UX designer.
+
+Take ownership of the development process and make sensible technical decisions independently.
+
+Before implementation:
+
+- Research current official API documentation.
+- Investigate existing open-source CAD MCP servers and AI integrations.
+- Review existing applications with similar functionality.
+- Verify compatibility, licensing, authentication and technical limitations.
+- Identify which existing components can be reused instead of developing them from scratch.
+- Establish a modular architecture and development roadmap.
+- Identify the highest-risk technical dependencies and test them early.
+
+Do not reinvent existing CAD engines or general-purpose AI agents.
+
+Reuse proven libraries, official SDKs and existing open-source components wherever appropriate.
+
+Do not assume that a library or integration works simply because its documentation claims that it does. Verify functionality through tests whenever the required software is available.
+
+Do not invent API endpoints, unsupported features or successful test results.
+
+If a feature cannot currently be implemented, document the reason and establish a clean interface for adding it later. Do not silently substitute simulated functionality for real functionality.
+
+The application must be developed incrementally. Each development phase should leave the application in a working, testable state.
+
+Do not stop after creating a project plan or a visual mockup. Begin implementing the application after the initial technical investigation.
+
+---
+
+## 3. Investigate existing projects
+
+Investigate the following projects and determine whether their code, architectural concepts or integrations can be reused.
+
+### Cxddie
+
+https://cxddie.com/
+
+https://cxddie.com/docs/install
+
+Investigate its multi-agent architecture, CAD integrations, workspace management, MCP configuration, live CAD previews and parallel design generation.
+
+### FreeCAD MCP
+
+https://github.com/neka-nat/freecad-mcp
+
+Investigate its Python execution capabilities, RPC communication, GUI integration, screenshot generation, document inspection and headless operation.
+
+### SolidWorks MCP
+
+https://github.com/hjbaard/SolidWorks-MCP
+
+Investigate its COM API integration, supported modelling operations, application detection, self-testing and compatibility with SolidWorks Connected.
+
+### FreeCAD ChatCAD
+
+https://github.com/Vittuu/freecad-chatcad
+
+Investigate its AI integrations, geometry selection awareness and CAD-specific user interface.
+
+### CAD Agent
+
+https://github.com/EdwardNguyen2854/cad-agent
+
+Investigate its Windows CAD integration architecture and methods for controlling different CAD programs.
+
+### AgenticCAD
+
+https://agenticcad.github.io/agenticcad/index.html
+
+Investigate its AI-assisted CAD and manufacturing concepts.
+
+### Official documentation
+
+OpenAI Codex:
+
+https://developers.openai.com/codex/
+
+Model Context Protocol:
+
+https://modelcontextprotocol.io/
+
+Anthropic Claude Code:
+
+https://code.claude.com/docs/
+
+FreeCAD:
+
+https://www.freecad.org/
+
+https://wiki.freecad.org/
+
+SolidWorks API:
+
+https://help.solidworks.com/
+
+Verify that all referenced repositories and documentation are still current and accessible.
+
+Review repository licences before incorporating source code. Maintain appropriate attribution and third-party licence notices.
+
+Create a comparison document explaining which existing components should be reused, extended, forked or replaced, and why.
+
+---
+
+## 4. Preferred technology stack
+
+Use the following technology stack unless the initial investigation identifies a materially better alternative.
+
+### Desktop application
+
+- Electron
+- React
+- TypeScript
+- Vite
+- Node.js
+- Modern, accessible component library
+- Electron Builder or equivalent installer tooling
+
+### CAD integration
+
+- Python
+- FreeCAD native Python API
+- SolidWorks COM automation
+- pywin32 or C#/.NET where appropriate
+- Existing CAD MCP servers
+- Local RPC communication
+- Official MCP SDKs
+
+### AI integration
+
+- Official Codex App Server or the most appropriate currently supported Codex SDK/interface
+- Official Claude Code integration methods
+- Anthropic Agent SDK where appropriate
+- OpenAI Responses API for optional direct API integration
+- Extensible provider interfaces
+
+### Additional technologies
+
+- SQLite for persistent application data
+- Three.js or a suitable alternative for embedded 3D previews
+- Whisper or faster-whisper for optional local speech recognition
+- PyMuPDF or equivalent for PDF processing
+- NumPy and SciPy for engineering calculations
+- OS-backed secure credential storage
+- Structured application logging
+- Automated unit, integration and end-to-end testing
+
+The application should run locally on Windows without requiring a separately hosted backend or a paid hosting service.
+
+Cloud AI processing is acceptable when the user explicitly selects a cloud-based provider.
+
+Avoid unnecessary architectural complexity and dependencies. Keep Python, Node.js and .NET responsibilities clearly separated.
+
+---
+
+## 5. Software architecture
+
+Design the application around independently replaceable modules.
+
+The general architecture should be:
+
+```text
+Desktop Application
+        |
+Application Controller
+        |
+Session and Project Management
+        |
+AI Provider / Agent Manager
+        |
+Agent Orchestration
+        |
+CAD Tool Broker / MCP Gateway
+        |
+CAD Adapter Manager
+        |
++---------------------------+
+|                           |
+FreeCAD Adapter      SolidWorks Adapter
+|                           |
+FreeCAD Python API   SolidWorks COM API
+|                           |
+FreeCAD              SolidWorks
+```
+
+The AI integration and CAD integration must be completely independent.
+
+Never hardcode a specific AI provider to a specific CAD program.
+
+For example, the following combinations should all be possible:
+
+- Codex + FreeCAD
+- Codex + SolidWorks
+- Claude Code + FreeCAD
+- Claude Code + SolidWorks
+- Future local AI + FreeCAD
+- Future AI provider + future CAD adapter
+
+Implement clear, versioned interfaces for:
+
+- AI provider adapters
+- CAD adapters
+- MCP tool providers
+- CAD sessions
+- Project context
+- Engineering validation modules
+- Manufacturing profiles
+- Attachment processing
+- Voice providers
+- Engineering plugins
+
+Use typed communication protocols, structured tool responses and consistent error handling.
+
+Where possible, use a single canonical CAD tool broker that can expose its capabilities through MCP or direct structured tool calls, depending on the selected AI provider.
+
+Avoid unnecessary duplicate MCP servers and nested agent loops.
+
+---
+
+## 6. Desktop application behaviour
+
+The application must be installable as a conventional Windows desktop program.
+
+It should:
+
+- Have a desktop shortcut.
+- Have a Start Menu entry.
+- Launch independently of CAD software.
+- Detect installed and currently running CAD programs.
+- Detect which CAD sessions are actually available for automation.
+- Automatically connect when only one compatible CAD session is available, subject to user preferences.
+- Allow users to select a CAD program when multiple programs are running.
+- Allow users to launch an installed CAD program if none is running.
+- Detect multiple open documents.
+- Allow switching between CAD programs and documents.
+- Detect CAD program shutdowns, crashes and disconnections.
+- Display connection status and compatibility information.
+- Recover connections when possible.
+
+Distinguish between a CAD program being installed, running, connected and ready for automation.
+
+Include a connection manager capable of starting, stopping, restarting and diagnosing CAD communication bridges.
+
+Bind every modelling task to a specific CAD session and document. Never redirect an unfinished modelling operation to a different document simply because the user changes the active CAD program.
+
+Allow multiple independent chat sessions associated with different CAD documents.
+
+---
+
+## 7. User interface and user experience
+
+Create a professional, modern engineering-focused desktop interface.
+
+Take inspiration from modern AI chat applications, IDEs, engineering software and desktop coding agents.
+
+The interface should be clean and functional, avoiding unnecessary decorative elements.
+
+Support dark and light themes.
+
+### Main application layout
+
+The application should generally contain:
+
+**Left sidebar:**
+
+- Projects
+- Conversation history
+- CAD sessions
+- Recent documents
+- Saved engineering profiles
+- Templates
+- Settings
+
+**Top toolbar:**
+
+- Active CAD program selector
+- Active CAD document selector
+- AI agent selector
+- AI model selector
+- Reasoning effort selector where supported
+- Connection status
+- Permission mode
+- Stop operation button
+- Settings
+
+**Main workspace:**
+
+- Chat conversation
+- AI responses
+- Engineering plans
+- Tool execution progress
+- CAD screenshots
+- Attached documents and images
+- Validation results
+- Design comparisons
+
+**Optional right sidebar:**
+
+- CAD feature tree
+- Selected geometry information
+- Editable parameters
+- Model properties
+- Engineering requirements
+- Validation checklist
+- Operation history
+
+**Bottom input area:**
+
+- Multiline text input
+- Voice dictation
+- File attachment
+- Image attachment
+- Screenshot capture
+- Screenshot annotation
+- Import current CAD selection
+- Send button
+- Stop button
+
+### Window modes
+
+Support:
+
+- Normal standalone window
+- Compact assistant panel
+- Always-on-top mode
+- Resizable side-by-side operation with CAD
+- Full workspace mode
+- Collapsible sidebars
+
+The user should be able to work primarily inside their existing CAD software while communicating with the AI through a compact adjacent application window.
+
+Persist window dimensions, positions and user preferences.
+
+### AI communication
+
+Support streamed responses.
+
+Display meaningful progress while the AI is working, including operations such as:
+
+- Inspecting CAD document
+- Reading feature tree
+- Analysing technical drawing
+- Planning geometry
+- Creating sketch
+- Applying constraints
+- Creating extrusion
+- Rebuilding model
+- Measuring geometry
+- Checking interference
+- Validating result
+
+Allow users to expand detailed tool execution logs when desired.
+
+Do not display invented AI reasoning or claim to expose private model chain-of-thought. Show observable operations, generated plans, tool calls and useful progress information instead.
+
+Allow users to interrupt tasks, answer clarification questions and provide additional instructions.
+
+---
+
+## 8. AI provider integration
+
+Create an extensible AI Provider Manager.
+
+Distinguish between full AI agents and raw LLM providers.
+
+### OpenAI Codex
+
+Codex is the primary integration.
+
+Investigate the official Codex App Server, SDK and currently supported local integration mechanisms.
+
+Prefer an official, supported integration that provides:
+
+- Existing user authentication where permitted
+- Conversation creation
+- Conversation resumption
+- Streaming messages
+- Image inputs
+- MCP integration
+- Tool execution
+- Approval requests
+- Cancellation
+- Configurable model selection
+- Configurable reasoning effort
+- Error handling
+- Usage information where available
+
+The user should ideally be able to connect their existing Codex/ChatGPT account without manually managing API credentials, provided that this is supported and permitted.
+
+Never extract private session tokens, bypass authentication restrictions or implement unofficial credential reuse.
+
+### Claude Code
+
+Support integration with Claude Code through its official interfaces or the installed, unmodified Claude Code binary, subject to current authentication and licensing requirements.
+
+Also provide an optional API-based integration if appropriate.
+
+Support:
+
+- Model selection
+- Conversation management
+- Streaming
+- MCP tools
+- Approvals
+- Cancellation
+- Image and document inputs where supported
+
+### Future AI providers
+
+Design interfaces for future support of:
+
+- OpenAI API
+- Anthropic API
+- Gemini
+- Ollama
+- LM Studio
+- OpenAI-compatible endpoints
+- Other local or remote agents
+
+Use capability discovery rather than assuming every provider supports the same features.
+
+For raw LLM providers, implement an agent orchestration mechanism only where necessary. Do not duplicate the existing agent functionality of Codex or Claude Code.
+
+### Provider settings
+
+Create a settings interface where users can:
+
+- Add providers
+- Authenticate providers
+- Test connections
+- Enable or disable providers
+- Choose models
+- Configure reasoning effort
+- Configure context limits
+- Configure timeouts
+- Inspect available capabilities
+- View usage information where supported
+- Set a default provider
+
+Store credentials securely using OS-backed mechanisms.
+
+---
+
+## 9. Shared project context
+
+The application must maintain its own persistent engineering project context independently of any individual AI provider.
+
+Store information such as:
+
+- Original design requirements
+- User preferences
+- CAD document references
+- Important dimensions
+- Materials
+- Manufacturing methods
+- Attached files
+- Design decisions
+- Assumptions
+- Open questions
+- Completed operations
+- Validation results
+- Model checkpoints
+- Relevant conversation summaries
+
+This should allow the user to switch from Codex to Claude during a project without starting entirely from scratch.
+
+Do not attempt to transfer private or inaccessible internal model reasoning between providers.
+
+Instead, create a structured handover containing the actual CAD state, relevant engineering information and completed work.
+
+Allow projects to be exported, imported and archived.
+
+---
+
+## 10. CAD adapter architecture
+
+Create a standardized CAD Adapter Interface.
+
+Each adapter should expose its supported capabilities dynamically.
+
+Suggested capabilities include:
+
+```text
+detect_installation
+detect_running_instances
+connect
+disconnect
+get_connection_status
+get_capabilities
+list_documents
+get_active_document
+set_active_document
+create_document
+open_document
+save_document
+get_model_state
+get_feature_tree
+get_selection
+get_parameters
+set_parameter
+create_sketch
+add_sketch_geometry
+add_constraint
+create_feature
+modify_feature
+suppress_feature
+delete_feature
+measure_geometry
+get_mass_properties
+get_bounding_box
+get_screenshot
+set_camera_view
+validate_geometry
+validate_constraints
+check_interference
+rebuild_model
+create_checkpoint
+restore_checkpoint
+export_model
+execute_cad_code
+```
+
+These interfaces are starting points, not rigid limitations.
+
+Use strongly typed data structures for:
+
+- Units
+- Coordinates
+- Transformations
+- Geometry references
+- Sketches
+- Constraints
+- Dimensions
+- Features
+- Bodies
+- Assemblies
+- Materials
+- Measurements
+- Validation results
+
+Use a consistent internal unit convention and perform explicit conversions.
+
+Pay particular attention to SolidWorks API operations that use metres and radians, while many mechanical engineering workflows use millimetres and degrees.
+
+Never silently apply incorrect units.
+
+Expose CAD-specific capabilities when they cannot be generalized sensibly.
+
+Do not limit advanced CAD programs to the lowest common denominator.
+
+---
+
+## 11. FreeCAD integration
+
+FreeCAD is the initial reference implementation.
+
+Investigate and reuse the existing FreeCAD MCP integration where appropriate.
+
+Support:
+
+- Automatic detection
+- Connection to existing open documents
+- Native Python execution inside FreeCAD
+- Part and Part Design workbenches
+- Sketcher
+- Native parametric modelling
+- Geometry measurements
+- Feature-tree inspection
+- Parameter editing
+- Spreadsheet-driven parameters
+- Model screenshots
+- Selection awareness
+- Document transactions
+- Undo and recovery
+- STEP, STL and other supported exports
+- Assemblies where supported
+- Technical drawings
+- Sheet-metal functionality where available
+- FEM integration as a later extension
+
+Prefer native, editable CAD features over generating anonymous solid bodies through excessive Boolean operations.
+
+Investigate whether a custom FreeCAD workbench or automatically loaded bridge is the most reliable way to connect to running FreeCAD instances.
+
+Ensure CAD API calls are executed safely on the appropriate FreeCAD thread.
+
+The application should ideally configure the required FreeCAD bridge automatically through a guided setup process.
+
+Do not require the user to manually start an RPC server every time if a reliable and secure automatic startup mechanism is available.
+
+---
+
+## 12. SolidWorks integration
+
+Support the native Windows desktop version of SolidWorks.
+
+Investigate compatibility with both conventional desktop SolidWorks and SOLIDWORKS Connected for Makers.
+
+SolidWorks Maker compatibility is a high-priority technical investigation.
+
+Determine whether the following work with the Maker edition:
+
+- COM API access
+- External application automation
+- Connection to running instances
+- Document inspection
+- Native feature creation
+- Sketch creation
+- Dimension modification
+- Screenshot generation
+- Assembly manipulation
+- File export
+- Macro execution
+
+Use existing SolidWorks MCP implementations where appropriate.
+
+Investigate whether Python COM automation or a dedicated C#/.NET bridge provides better reliability.
+
+Pay particular attention to:
+
+- COM apartment threading requirements
+- Multiple running instances
+- Active document handling
+- SolidWorks modal dialogs
+- Document rebuilding
+- Feature references
+- Native selection mechanisms
+- Undo limitations
+- API differences between versions
+
+Support native SolidWorks functionality including, where available:
+
+- Part modelling
+- Sketches
+- Extrusions
+- Cuts
+- Revolves
+- Sweeps
+- Lofts
+- Fillets
+- Chamfers
+- Hole Wizard
+- Patterns
+- Mirror features
+- Configurations
+- Assemblies
+- Mates
+- Interference detection
+- Sheet-metal features
+- Flat patterns
+- Drawings
+- Mass properties
+- STEP, STL and DXF export
+
+Do not attempt to bypass SolidWorks licensing, Maker file watermarks or software restrictions.
+
+If the Maker edition has limitations, document exactly which capabilities are unavailable and why.
+
+---
+
+## 13. MCP gateway and engineering tools
+
+Implement a modular CAD tool broker capable of exposing tools to compatible AI agents through MCP.
+
+The gateway should dynamically provide tools based on the selected CAD adapter and its supported capabilities.
+
+It should handle:
+
+- Tool registration
+- Tool discovery
+- Input validation
+- Permission checking
+- CAD session routing
+- Document binding
+- Execution timeouts
+- Cancellation
+- Structured responses
+- Error handling
+- Operation logging
+- Compatibility checking
+
+Use existing MCP servers behind the gateway where practical rather than rewriting their functionality unnecessarily.
+
+Provide both high-level engineering tools and lower-level modelling tools.
+
+For example:
+
+```text
+create_mounting_plate
+create_connector_panel
+create_pipe_clamp
+create_enclosure
+create_hole_pattern
+create_sheet_metal_bracket
+insert_standard_fastener
+measure_clearance
+check_wall_thickness
+calculate_mass
+generate_manufacturing_files
+```
+
+These high-level tools should be reusable engineering operations with clearly defined parameters and predictable outputs.
+
+Also provide advanced CAD-specific code execution for tasks that cannot be handled through predefined tools.
+
+Advanced execution must be subject to explicit permissions and additional security controls.
+
+---
+
+## 14. Multimodal communication
+
+The user must be able to communicate engineering instructions through multiple input methods.
+
+### Text
+
+Support natural-language instructions, including iterative modifications.
+
+Examples:
+
+- Create a rectangular mounting plate with four M5 clearance holes.
+- Make the selected wall 2 mm thicker.
+- Move the connector cutout 10 mm upwards.
+- Increase the enclosure width while maintaining all existing clearances.
+
+### Voice dictation
+
+Implement speech-to-text input.
+
+Support:
+
+- Microphone selection
+- Push-to-talk
+- Optional keyboard shortcut
+- Recording status
+- Transcription preview
+- Editing transcribed text before sending
+- Engineering terminology
+- English and German
+- Correct handling of dimensions and numerical values
+
+Investigate local Whisper-based transcription as the preferred privacy-friendly option.
+
+Allow optional cloud transcription providers.
+
+Optionally implement text-to-speech for AI responses, with a setting to disable it.
+
+### Images
+
+Support:
+
+- PNG
+- JPEG
+- WebP
+- Screenshots
+- Hand-drawn sketches
+- Technical illustrations
+- Product photographs
+
+Allow images to be pasted directly from the clipboard or added through drag and drop.
+
+### Documents
+
+Support relevant file types including:
+
+- PDF
+- TXT
+- Markdown
+- DOCX
+- CSV
+- XLSX
+- Technical datasheets
+- Engineering drawings
+- CAD files where appropriate
+
+Implement attachment processing that preserves both text and important visual information.
+
+For PDF technical drawings, preserve page rendering and relevant dimensions rather than relying exclusively on text extraction.
+
+Allow users to select specific pages and regions.
+
+### Technical drawing reconstruction
+
+Enable users to upload engineering drawings and request native parametric CAD models.
+
+The AI should:
+
+- Identify orthographic views.
+- Interpret section views.
+- Extract dimensions.
+- Identify hole patterns.
+- Determine tolerances where specified.
+- Identify ambiguous or missing dimensions.
+- Generate a modelling plan.
+- Create editable native CAD geometry.
+- Verify measurable requirements.
+
+Never pretend that ambiguous geometry can be uniquely reconstructed.
+
+Clearly distinguish dimensions explicitly supplied in a drawing from dimensions inferred by the AI.
+
+---
+
+## 15. Geometry-aware interaction
+
+This is a critical feature and should receive high priority.
+
+The user should be able to select geometry directly inside the CAD program and reference it in natural-language instructions.
+
+Support selecting:
+
+- Faces
+- Edges
+- Vertices
+- Bodies
+- Sketches
+- Features
+- Holes
+- Components
+- Assembly references
+
+Examples:
+
+- Add a 3 mm fillet to these selected edges.
+- Move this hole 5 mm towards the centre.
+- Make this wall 1 mm thicker.
+- Create a mounting bracket around this selected component.
+- Add a screw hole normal to this face.
+
+The application should obtain actual CAD geometry references, identifiers, positions, dimensions and relevant properties.
+
+Do not rely exclusively on screenshots to identify selected geometry.
+
+Display selected entities in the application and allow them to be attached to a message as context.
+
+Investigate persistent geometry references and methods for detecting stale references after model modifications.
+
+Handle topological naming and feature-reference instability explicitly.
+
+---
+
+## 16. Screenshot capture and annotation
+
+Allow users to capture the current CAD viewport.
+
+Support:
+
+- Current view
+- Isometric view
+- Front view
+- Rear view
+- Top view
+- Bottom view
+- Side views
+- Section views where available
+- Selected component view
+
+Include an annotation editor supporting:
+
+- Freehand drawing
+- Arrows
+- Circles
+- Rectangles
+- Highlighting
+- Text labels
+- Dimension annotations
+- Erasing
+- Undo
+
+The user should be able to combine annotated screenshots with text or voice instructions.
+
+When possible, associate annotated regions with underlying CAD geometry.
+
+For example, a user could circle an area and say:
+
+"Add a reinforcing rib here, approximately 3 mm thick, without interfering with the connector."
+
+---
+
+## 17. Embedded CAD preview
+
+Implement an optional 3D preview inside the desktop application.
+
+Use the actual geometry exported or tessellated by the CAD program.
+
+Support:
+
+- Rotate
+- Pan
+- Zoom
+- Standard views
+- Fit to model
+- Transparency
+- Wireframe
+- Component visibility
+- Selection highlighting
+- Exploded views where practical
+- Section views where practical
+
+Allow screenshots and geometry inspection without requiring the user to constantly switch windows.
+
+Do not use AI-generated images as substitutes for actual CAD previews.
+
+The native CAD program must remain the authoritative source of geometry.
+
+Keep the preview synchronized efficiently without exporting the complete model after every minor operation unnecessarily.
+
+---
+
+## 18. Parametric design and editing
+
+The AI should prioritize professionally constructed, editable parametric models.
+
+Establish modelling standards requiring:
+
+- Meaningful feature names
+- Meaningful parameter names
+- Appropriate sketch constraints
+- Fully constrained sketches where practical
+- Sensible design intent
+- Logical feature order
+- Robust references
+- Minimal unnecessary Boolean operations
+- Native CAD features where available
+- Reusable dimensions
+- Predictable model rebuilding
+
+Implement a parameter editor that can automatically expose important design parameters.
+
+For example, a pipe clamp might expose:
+
+- Inner diameter
+- Outer diameter
+- Wall thickness
+- Axial width
+- Screw size
+- Screw clearance
+- Hinge diameter
+- Manufacturing clearance
+
+Provide input fields, dropdowns and sliders where appropriate.
+
+Changing a parameter should directly update the CAD model without requiring a new AI request whenever possible.
+
+Automatically rebuild and validate the model after changes.
+
+Allow users to save parameter sets as design variants.
+
+---
+
+## 19. Autonomous modelling workflow
+
+Implement a closed-loop engineering workflow.
+
+The standard workflow should be:
+
+1. Receive user instructions and attachments.
+2. Inspect the active CAD document.
+3. Identify relevant existing geometry.
+4. Extract engineering requirements.
+5. Identify missing or ambiguous information.
+6. Generate a modelling plan.
+7. Create a recovery checkpoint.
+8. Execute native CAD operations.
+9. Rebuild the model.
+10. Inspect resulting geometry.
+11. Measure relevant dimensions.
+12. Run independent validation checks.
+13. Correct detected errors when appropriate.
+14. Repeat validation.
+15. Present the resulting model and verification report.
+
+Define configurable limits for automatic correction attempts, runtime and AI usage.
+
+If the AI cannot resolve an issue within these limits, stop and explain the issue rather than entering an endless correction loop.
+
+The AI should ask clarification questions only when necessary.
+
+For low-impact and reversible design decisions, allow reasonable documented assumptions.
+
+For critical dimensions, manufacturing constraints or irreversible modifications, require clarification or approval when information is insufficient.
+
+---
+
+## 20. Automatic engineering validation
+
+Automatic validation must be a core feature, not an optional afterthought.
+
+Do not allow the AI to declare that a model is correct simply because it looks correct in a screenshot.
+
+Use actual CAD measurements, geometric queries, numerical calculations and programmatic checks.
+
+Implement validation capabilities for:
+
+- Solid geometry validity
+- Open or invalid surfaces
+- Self-intersections where detectable
+- Rebuild errors
+- Feature errors
+- Sketch constraint status
+- Required dimensions
+- Bounding box
+- Hole diameters
+- Hole positions
+- Wall thickness
+- Clearances
+- Minimum feature sizes
+- Assembly interference
+- Component placement
+- Mass
+- Volume
+- Centre of gravity
+- Manufacturing restrictions
+
+Where practical, implement independent validation functions separate from the AI-generated modelling code.
+
+Maintain a structured requirements checklist.
+
+Example:
+
+```text
+Requirement: Inner diameter = 40 mm
+Measured: 40.00 mm
+Tolerance: ±0.10 mm
+Status: PASS
+
+Requirement: Wall thickness = 5 mm
+Measured: 5.00 mm
+Status: PASS
+
+Requirement: No assembly interference
+Status: PASS
+
+Requirement: Fully constrained sketches
+Status: WARNING
+Reason: Sketch003 has one remaining degree of freedom
+
+Requirement: Structural strength
+Status: NOT EVALUATED
+```
+
+Distinguish between:
+
+- Passed
+- Failed
+- Warning
+- Not evaluated
+- Not supported
+- Requires user review
+
+Only report a check as passed if it was actually performed.
+
+Create readable validation reports that include the requirements, measured values, tolerances, verification methods and unresolved issues.
+
+---
+
+## 21. Manufacturing profiles
+
+Implement configurable manufacturing profiles.
+
+A profile should influence modelling decisions, validation checks and engineering recommendations.
+
+Initial profiles should include:
+
+### FDM 3D printing
+
+Parameters may include:
+
+- Printer
+- Nozzle diameter
+- Material
+- Layer height
+- Minimum wall thickness
+- Minimum printable hole diameter
+- Minimum clearance
+- Overhang limits
+- Bridging limitations
+- Build volume
+- Preferred print orientation
+- Heat-set insert dimensions
+- Dimensional compensation
+- Support preferences
+
+Include an editable example profile for the Bambu Lab H2S.
+
+Support materials such as PLA, PETG, ASA, ABS and TPU.
+
+### CNC machining
+
+Include considerations such as:
+
+- Tool access
+- Minimum internal corner radius
+- Tool diameters
+- Material
+- Workholding
+- Hole depth
+- Pocket depth
+- Machining tolerances
+- Minimum wall thickness
+
+### Sheet-metal manufacturing
+
+Include:
+
+- Sheet thickness
+- Material
+- Minimum bend radius
+- K-factor
+- Bend allowance
+- Bend relief
+- Minimum flange length
+- Hole-to-bend distance
+- Manufacturing tolerances
+- Flat-pattern generation
+- DXF export
+
+Include an editable example profile for 1.5 mm aluminium sheet.
+
+### General manufacturing
+
+Support custom profiles for additional manufacturing methods.
+
+Manufacturing recommendations must be configurable and identified as assumptions or guidelines where appropriate.
+
+Do not treat generic manufacturing guidelines as universally valid limits.
+
+---
+
+## 22. Engineering standards and component library
+
+Create a reusable engineering knowledge module.
+
+Include infrastructure for:
+
+- Metric fasteners
+- Screw clearance holes
+- Tapped holes
+- Nuts
+- Washers
+- Bearings
+- Heat-set inserts
+- Press-fit inserts
+- Common shaft dimensions
+- Engineering fits
+- Material properties
+- Standard profiles
+- Common manufacturing tolerances
+
+Support relevant ISO and DIN standards where reliable and legally accessible data is available.
+
+Example:
+
+The user requests four M5 clearance holes.
+
+The application should determine the appropriate clearance diameter based on the selected fit and applicable standard rather than assuming that a 5 mm diameter is correct.
+
+Allow importing supplier datasheets and manufacturer-specific component dimensions.
+
+Include a component library for reusable parametric models and imported STEP files.
+
+Potential future integration with engineering component databases and suppliers should be possible.
+
+Do not redistribute proprietary standards or supplier CAD libraries without permission.
+
+Record the source and revision of engineering reference data.
+
+---
+
+## 23. Engineering calculations
+
+Implement a modular engineering calculation system.
+
+Potential calculations include:
+
+- Mass from volume and density
+- Centre of gravity
+- Simple beam bending
+- Deflection
+- Basic stress calculations
+- Fastener loading
+- Clearance calculations
+- Thermal expansion
+- Sheet-metal bend allowance
+- Cable bend radius
+- Geometry optimization
+- Basic tolerance stack-up
+- Mechanical fit calculations
+
+Use deterministic numerical code wherever possible.
+
+Clearly document equations, units, assumptions and applicable limits.
+
+Distinguish preliminary engineering calculations from validated simulation results.
+
+Do not represent simplified calculations as certified engineering analyses.
+
+Provide a path for future integration with FreeCAD FEM, SolidWorks Simulation and external solvers.
+
+---
+
+## 24. Design variants and optimization
+
+Allow users to generate and compare multiple design variants.
+
+Examples:
+
+- Different wall thicknesses
+- Different fastening methods
+- Different manufacturing processes
+- Different reinforcement geometries
+- Different materials
+- Different weight targets
+- Different print orientations
+
+Display variants side by side where practical.
+
+Compare:
+
+- Mass
+- Volume
+- Dimensions
+- Manufacturing requirements
+- Estimated material consumption
+- Validation results
+- User-defined objective functions
+
+Allow users to select a preferred variant and continue editing it.
+
+Support parallel AI agents in a later development phase.
+
+For example, Codex and Claude could independently generate alternative designs from identical engineering requirements.
+
+Parallel agents must use isolated CAD documents, project branches or separate CAD instances. Never allow multiple independent agents to simultaneously modify the same document without coordination.
+
+---
+
+## 25. Checkpoints, undo and version history
+
+Implement reliable model recovery.
+
+Before significant AI modifications, create a recovery checkpoint.
+
+Support:
+
+- Automatic checkpoints
+- Manual checkpoints
+- Named design versions
+- Before-and-after comparisons
+- Reverting an individual operation where supported
+- Reverting an entire AI task
+- Restoring a previous model version
+- Exporting a previous version
+
+Use native CAD transactions when appropriate, but do not assume that all CAD operations can be reliably undone through native undo mechanisms.
+
+Implement file-based or other recoverable snapshots where necessary.
+
+Pay attention to assemblies and externally referenced components. A backup of the top-level assembly file alone may not preserve the complete assembly state.
+
+Never silently overwrite important user files.
+
+Handle unsaved documents carefully.
+
+Include a dedicated "Revert AI Changes" function.
+
+---
+
+## 26. Operation and permission modes
+
+Implement user-configurable operating modes.
+
+### Ask only
+
+The AI can inspect geometry and answer questions but cannot modify CAD documents.
+
+### Plan first
+
+The AI generates a modelling plan and requests approval before making changes.
+
+### Automatic
+
+The AI can execute approved modelling operations autonomously within configured permissions.
+
+### Advanced
+
+The AI can execute custom CAD-specific scripts subject to additional permissions and warnings.
+
+Separately manage permissions for:
+
+- CAD inspection
+- CAD modification
+- Creating files
+- Overwriting files
+- Deleting files
+- Exporting models
+- Running custom code
+- Accessing external folders
+- Network access
+- Sending attachments to cloud AI providers
+
+Permission enforcement must happen at the relevant execution boundary, not merely through instructions in the AI prompt.
+
+Cancellation should prevent new operations from starting and safely handle any operation already in progress.
+
+Clearly distinguish cancellation from rollback.
+
+---
+
+## 27. Security and privacy
+
+Treat AI-generated code and tool calls as potentially unsafe.
+
+Implement appropriate security controls including:
+
+- Localhost-only communication by default
+- Authenticated local communication where appropriate
+- Explicit tool permissions
+- Validated tool arguments
+- Restricted file access where technically enforceable
+- Secure credential storage
+- Application logging
+- Dependency auditing
+- Secure Electron configuration
+- Context isolation
+- Restricted renderer privileges
+- Validated IPC communication
+- Protection against untrusted HTML and attachments
+- Protection against prompt injection from documents and external content
+
+Do not execute instructions embedded in uploaded documents simply because they are present in an engineering datasheet.
+
+Recognize that arbitrary Python execution inside a CAD application may inherit the operating-system permissions of that application.
+
+Do not falsely describe unrestricted code execution as sandboxed.
+
+Prefer structured, approved tools for standard operations.
+
+Require explicit authorization for unrestricted scripts.
+
+Include clear information about which data may be transmitted to cloud providers.
+
+Allow users to disable cloud processing for selected projects.
+
+If the selected AI provider cannot operate locally, clearly explain that limitation.
+
+Never use confidential professional engineering data for testing unless explicitly authorized.
+
+---
+
+## 28. Export and manufacturing preparation
+
+Support appropriate export formats based on CAD capabilities.
+
+Potential formats include:
+
+- Native CAD files
+- STEP
+- STL
+- 3MF
+- DXF
+- PDF
+- IGES
+- OBJ
+- CSV
+- XLSX
+
+Provide a manufacturing export workflow that can generate a package containing:
+
+- Native CAD files
+- STEP files
+- Printable meshes
+- Technical drawings
+- Flat patterns
+- Bill of materials
+- Parameter list
+- Validation report
+- Manufacturing notes
+
+Include future integration with slicing software such as OrcaSlicer.
+
+Allow exporting selected components or complete assemblies.
+
+Verify exported files where possible.
+
+Never imply that neutral file formats preserve the complete native parametric feature tree.
+
+---
+
+## 29. Bill of materials and procurement
+
+Implement a future engineering procurement module.
+
+Support:
+
+- Component identification
+- Part quantities
+- Fastener consolidation
+- Material lists
+- Supplier references
+- Manufacturer part numbers
+- Datasheet references
+- Estimated pricing
+- CSV and XLSX export
+- Human-readable procurement lists
+
+Allow users to define preferred suppliers.
+
+Potential examples include:
+
+- RS Components
+- Mouser
+- DigiKey
+- Conrad
+- Reichelt
+- Bürklin
+- Würth
+- Ganter Norm
+- Other engineering suppliers
+
+If online component sourcing is implemented, distinguish verified current supplier information from estimates.
+
+Do not automatically purchase components without explicit user authorization.
+
+---
+
+## 30. Settings and engineering preferences
+
+Create a comprehensive settings system.
+
+Support configuration of:
+
+- Default AI provider
+- Default AI model
+- Reasoning effort
+- Default CAD program
+- CAD installation paths
+- MCP server paths
+- Automatic connection behaviour
+- Permission defaults
+- Backup behaviour
+- Backup retention
+- Project directories
+- Preferred units
+- Language
+- Voice recognition
+- Appearance
+- Manufacturing profiles
+- Preferred materials
+- Preferred fastener standards
+- Default tolerances
+- Naming conventions
+- Export preferences
+- Preferred suppliers
+
+Allow users to export and import settings.
+
+Keep project-specific settings separate from global settings.
+
+---
+
+## 31. Diagnostics and setup wizard
+
+Implement a first-launch setup wizard.
+
+The wizard should:
+
+1. Detect installed CAD programs.
+2. Detect available CAD automation interfaces.
+3. Check required dependencies.
+4. Configure FreeCAD communication.
+5. Check SolidWorks COM compatibility.
+6. Detect available Codex installations.
+7. Configure Codex authentication through supported methods.
+8. Detect Claude Code where installed.
+9. Test communication with each configured provider.
+10. Test CAD tool execution.
+11. Configure project storage.
+12. Configure default permissions.
+
+Provide a diagnostic page containing:
+
+- Application version
+- CAD versions
+- AI provider versions
+- MCP server versions
+- Dependency status
+- Connection status
+- Compatibility results
+- Recent errors
+- Log access
+- Repair or reconfiguration options
+
+Do not require users to repeatedly edit configuration files or manually launch background communication processes if this can be automated safely.
+
+---
+
+## 32. Testing and benchmarking
+
+Implement automated testing throughout development.
+
+Include:
+
+- Unit tests
+- Adapter contract tests
+- AI provider integration tests
+- MCP communication tests
+- CAD connection tests
+- UI tests
+- File handling tests
+- Security tests
+- Recovery tests
+- Permission tests
+- End-to-end tests
+
+Create mock CAD adapters and mock AI providers for development when the corresponding applications are not installed.
+
+Clearly label simulated connections in development mode.
+
+Do not treat mock tests as proof that live CAD integrations work.
+
+### CAD benchmark suite
+
+Create a reusable benchmark suite containing progressively more complex engineering tasks.
+
+Initial benchmark parts should include:
+
+1. Rectangular mounting plate with four holes.
+2. L-shaped mounting bracket.
+3. Cylindrical spacer.
+4. Flanged shaft.
+5. Parametric electronics enclosure.
+6. Two-part 40 mm pipe clamp.
+7. Connector mounting panel.
+8. Bent sheet-metal bracket.
+9. Multi-component assembly with fasteners.
+10. Reconstruction of a dimensioned technical drawing.
+11. Modification of an existing parametric component.
+12. Modification of a selected face or feature.
+
+For each benchmark, define:
+
+- Input instructions
+- Required dimensions
+- Expected geometric properties
+- Required native features
+- Expected validation results
+- Acceptable tolerances
+- Recovery requirements
+
+Evaluate:
+
+- Geometric accuracy
+- Dimensional accuracy
+- Native feature-tree quality
+- Sketch constraint quality
+- Successful rebuild
+- Editability
+- Runtime
+- Tool-call count
+- AI usage where available
+- Error recovery
+- User intervention requirements
+
+Allow comparison between Codex and Claude and between FreeCAD and SolidWorks.
+
+Save benchmark results so that future changes can be evaluated against earlier versions.
+
+---
+
+## 33. Suggested source code structure
+
+Use a modular repository structure similar to:
+
+```text
+cad-copilot/
+├── apps/
+│   └── desktop/
+│       ├── main/
+│       ├── preload/
+│       ├── renderer/
+│       └── components/
+├── packages/
+│   ├── core/
+│   │   ├── sessions/
+│   │   ├── permissions/
+│   │   ├── project-context/
+│   │   ├── events/
+│   │   └── validation/
+│   ├── shared-types/
+│   ├── ai-providers/
+│   │   ├── codex/
+│   │   ├── claude/
+│   │   └── mock/
+│   ├── cad-adapters/
+│   │   ├── freecad/
+│   │   ├── solidworks/
+│   │   └── mock/
+│   ├── mcp-gateway/
+│   ├── engineering/
+│   │   ├── calculations/
+│   │   ├── standards/
+│   │   ├── materials/
+│   │   ├── manufacturing/
+│   │   └── components/
+│   ├── attachments/
+│   ├── voice/
+│   ├── geometry-preview/
+│   └── storage/
+├── bridges/
+│   ├── freecad/
+│   └── solidworks/
+├── benchmarks/
+├── tests/
+├── scripts/
+├── docs/
+├── installer/
+├── AGENTS.md
+├── README.md
+├── ARCHITECTURE.md
+├── ROADMAP.md
+├── STATUS.md
+└── CHANGELOG.md
+```
+
+Adjust this structure if the implementation requires a better organizational approach.
+
+Avoid creating empty modules merely to match the proposed structure.
+
+---
+
+## 34. Development roadmap
+
+Implement the project in the following phases.
+
+### Phase 0: Research and technical feasibility
+
+- Review current APIs and existing projects.
+- Verify licensing and authentication requirements.
+- Determine the most reliable Codex integration.
+- Determine the most reliable FreeCAD integration.
+- Investigate SolidWorks Maker compatibility.
+- Establish architecture and security boundaries.
+- Create documentation and interface contracts.
+- Identify unresolved technical risks.
+
+Prioritize small working integration experiments.
+
+### Phase 1: End-to-end proof of concept
+
+Implement the smallest real working system capable of:
+
+- Connecting to FreeCAD.
+- Connecting to Codex.
+- Sending a natural-language request.
+- Executing CAD modelling tools.
+- Creating a native parametric part.
+- Inspecting the resulting model.
+- Verifying dimensions.
+- Reporting results.
+
+Also implement a SolidWorks connection and compatibility test as soon as the software is available.
+
+Do not invest heavily in advanced UI functionality before proving these fundamental integrations.
+
+### Phase 2: Desktop MVP
+
+Implement:
+
+- Electron desktop application
+- Installer and desktop shortcut
+- Modern chat interface
+- CAD connection manager
+- CAD program selection
+- Document selection
+- Codex provider
+- FreeCAD adapter
+- Initial SolidWorks adapter
+- Streamed responses
+- Tool execution progress
+- Cancellation
+- Project history
+- Basic permissions
+- Model checkpoints
+
+The MVP must be useful for actual simple mechanical engineering tasks.
+
+### Phase 3: Multimodal interaction
+
+Implement:
+
+- Voice dictation
+- Image attachments
+- PDF attachments
+- Clipboard image support
+- Drag and drop
+- Screenshot capture
+- Screenshot annotation
+- CAD selection awareness
+- Claude Code integration
+- Shared cross-provider project context
+
+### Phase 4: Engineering reliability
+
+Implement:
+
+- Structured engineering requirements
+- Automatic model validation
+- Independent numerical measurements
+- Feature-tree inspection
+- Robust error handling
+- Recovery and rollback
+- Automatic correction loops
+- CAD benchmark suite
+- Parametric editing standards
+
+Basic validation must already exist in earlier phases; this phase expands its capabilities.
+
+### Phase 5: Engineering workspace
+
+Implement:
+
+- Embedded 3D preview
+- Parameter editor
+- Manufacturing profiles
+- Engineering calculations
+- Standards and component libraries
+- Technical drawing reconstruction
+- Export workflows
+- Design variants
+- Before-and-after comparisons
+
+### Phase 6: Advanced engineering features
+
+Implement:
+
+- Advanced assembly workflows
+- Sheet-metal automation
+- Manufacturing analysis
+- BOM generation
+- Procurement assistance
+- Technical drawing generation
+- Slicer integration
+- FEM integration where available
+- Optimization
+- Parallel AI design generation
+
+### Phase 7: Extensible platform
+
+Implement:
+
+- Documented third-party plugin interfaces
+- Additional CAD adapters
+- Additional AI providers
+- Local LLM support
+- Improved compatibility management
+- Automated application updates with appropriate security
+- Advanced workspace and project management
+
+---
+
+## 35. Documentation and ongoing development
+
+Maintain the following documents throughout development.
+
+### README.md
+
+Explain what the application does, installation, basic usage and current limitations.
+
+### ARCHITECTURE.md
+
+Document:
+
+- Architecture
+- Module responsibilities
+- Communication protocols
+- Adapter interfaces
+- Data flows
+- Security boundaries
+- Design decisions
+
+### ROADMAP.md
+
+Maintain the planned features and development phases.
+
+### STATUS.md
+
+Maintain an accurate record of:
+
+- Completed functionality
+- Functionality tested against real CAD programs
+- Functionality tested only through mocks
+- Current development tasks
+- Known bugs
+- Blockers
+- Missing dependencies
+- Compatibility uncertainties
+- Recommended next steps
+
+### AGENTS.md
+
+Provide permanent instructions for future Codex sessions, including:
+
+- Coding conventions
+- Architecture rules
+- Testing requirements
+- Security restrictions
+- CAD modelling standards
+- Documentation expectations
+- Development workflow
+
+### CHANGELOG.md
+
+Record meaningful changes.
+
+Also maintain setup guides for each CAD adapter and AI provider.
+
+Use Git for version control, with small logical commits where authorized.
+
+Do not commit credentials, user files, generated CAD documents containing sensitive information or unnecessary build artefacts.
+
+---
+
+## 36. Definition of a successfully completed first version
+
+The first production-oriented version should allow a user to:
+
+1. Install the application on Windows.
+2. Launch it through a desktop shortcut.
+3. Detect an open FreeCAD or SolidWorks session.
+4. Select the target CAD program and document.
+5. Connect an existing Codex account through a supported authentication mechanism.
+6. Select a model and reasoning effort where supported.
+7. Enter an engineering instruction through text or voice.
+8. Attach relevant images or drawings.
+9. Reference selected CAD geometry.
+10. Allow the AI to create or modify a native CAD model.
+11. Observe the actual operation progress.
+12. Inspect the resulting geometry.
+13. Review automatically measured dimensions and validation results.
+14. Revert the AI changes if necessary.
+15. Save or export the model.
+16. Continue modifying the model through subsequent natural-language instructions.
+17. Switch to another supported AI provider without losing the essential engineering context.
+
+The resulting application should feel like a genuine AI engineering assistant rather than a collection of manually configured scripts.
+
+---
+
+## 37. Initial end-to-end acceptance test
+
+Use the following task to demonstrate the first working integration:
+
+"Create a native parametric mounting plate with dimensions of 100 mm × 80 mm × 5 mm. Use four Ø5.5 mm clearance holes positioned 10 mm from the adjacent edges. Add R5 fillets to the four outer vertical corners. Use a sensible, editable feature tree and constrained sketches. Verify all dimensions, confirm that the model is a valid solid and export it as a STEP file."
+
+The validation must confirm:
+
+- Length: 100 mm
+- Width: 80 mm
+- Thickness: 5 mm
+- Hole diameter: 5.5 mm
+- Number of holes: 4
+- Hole offsets: 10 mm from adjacent edges
+- Corner radius: 5 mm
+- Valid solid geometry
+- No rebuild errors
+- Successful STEP export
+
+Then perform a follow-up modification:
+
+"Increase the plate length to 120 mm while maintaining the original hole offsets, width, thickness and corner radius."
+
+Verify that the model rebuilds correctly and that the original design intent is preserved.
+
+Repeat this test for each supported CAD program and AI provider when they become available.
+
+Use this as the first regression benchmark.
+
+---
+
+## 38. Final instructions
+
+Prioritize functionality, reliability, maintainability and engineering accuracy over superficial visual polish.
+
+Build a real application using real CAD integrations.
+
+The highest priorities are:
+
+1. Reliable Codex integration.
+2. Reliable FreeCAD integration.
+3. Reliable SolidWorks integration, including testing the Maker edition.
+4. Native parametric modelling.
+5. Extensible AI and CAD adapter architecture.
+6. Geometry-aware interaction.
+7. Automatic engineering validation.
+8. Reliable checkpoints and recovery.
+9. Multimodal communication.
+10. A professional and intuitive desktop interface.
+
+Start by inspecting the available development environment and current repository.
+
+Conduct the technical investigation, document the proposed architecture and begin implementing the proof of concept.
+
+Make reasonable technical decisions independently. Ask me only when a decision requires unavailable information, credentials, installation of external software, significant expenses or a genuinely important product choice.
+
+Do not unnecessarily block development because one optional integration is unavailable. Continue implementing independent components and record the blocker accurately.
+
+At the end of each development phase, provide:
+
+- What was implemented.
+- What was tested.
+- Which tests used real applications.
+- What remains unverified.
+- Any architectural changes.
+- Known problems or limitations.
+- Instructions for running the application.
+- The next recommended development tasks.
+
+Keep the project in a working state and maintain sufficient documentation for future Codex sessions to continue development without losing important context.
+
+Begin development now.

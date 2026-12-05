@@ -1,0 +1,37 @@
+{
+  "id": "mounting-plate-v1",
+  "protocolVersion": "1.0",
+  "units": "mm",
+  "initial": {
+    "length": 100,
+    "width": 80,
+    "thickness": 5,
+    "holeDiameter": 5.5,
+    "holeOffset": 10,
+    "cornerRadius": 5
+  },
+  "followup": { "length": 120 },
+  "nativeFeatures": [
+    "Spreadsheet::Sheet",
+    "PartDesign::Body",
+    "Sketcher::SketchObject",
+    "PartDesign::Pad",
+    "Sketcher::SketchObject",
+    "PartDesign::Pocket",
+    "PartDesign::Fillet"
+  ],
+  "requirements": [
+    "one valid closed solid",
+    "four through holes",
+    "four rounded outer vertical corners",
+    "both sketches fully constrained",
+    "unchanged hole edge offsets after length edit",
+    "no native rebuild errors",
+    "STEP round-trip volume and solid validity",
+    "checkpoint before each geometry mutation"
+  ],
+  "linearToleranceMm": 0.00001,
+  "volumeRelativeTolerance": 0.0000001,
+  "structuralStrength": "not_evaluated",
+  "liveResult": "not_run: FreeCAD unavailable"
+}

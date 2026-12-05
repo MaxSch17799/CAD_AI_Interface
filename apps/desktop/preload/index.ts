@@ -1,0 +1,27 @@
+import { contextBridge, ipcRenderer } from "electron";
+import type { DesktopApi, AppEvent } from "../../../packages/shared-types/src";
+const api: DesktopApi = {
+  snapshot: () => ipcRenderer.invoke("app:snapshot"),
+  diagnose: () => ipcRenderer.invoke("app:diagnose"),
+  createProject: (name) => ipcRenderer.invoke("project:create", name),
+  selectProject: (id) => ipcRenderer.invoke("project:select", id),
+  bind: (b) => ipcRenderer.invoke("cad:bind", b),
+  settings: (s) => ipcRenderer.invoke("app:settings", s),
+  send: (p) => ipcRenderer.invoke("agent:send", p),
+  cancel: () => ipcRenderer.invoke("agent:cancel"),
+  runTool: (op, args) => ipcRenderer.invoke("cad:tool", op, args),
+  approve: (id, allow) => ipcRenderer.invoke("cad:approve", id, allow),
+  onEvent: (listener) => {
+    const handler = (_: Electron.IpcRendererEvent, event: AppEvent) =>
+      listener(event);
+    ipcRenderer.on("app:event", handler);
+    return () => ipcRenderer.removeListener("app:event", handler);
+  },
+  openProjectFolder: () => ipcRenderer.invoke("project:folder"),
+  installFreecadBridge: () => ipcRenderer.invoke("bridge:install"),
+};
+contextBridge.exposeInMainWorld("cadCopilot", api);
+contextBridge.exposeInMainWorld("projectPrivacy", {
+  setCloudAllowed: (allow: boolean) =>
+    ipcRenderer.invoke("project:privacy", allow),
+});

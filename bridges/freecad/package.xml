@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<package format="1"><name>CADCopilot</name><description>Authenticated local native modelling bridge</description><version>0.1.0</version><content><workbench><name>CADCopilot</name><classname>CADCopilot</classname></workbench></content></package>

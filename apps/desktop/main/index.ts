@@ -1,0 +1,229 @@
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  safeStorage,
+  shell,
+} from "electron";
+import {
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  cpSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import { randomBytes } from "node:crypto";
+import { z } from "zod";
+import { Controller } from "./controller";
+import { operationSchemas } from "../../../packages/core/src/tools";
+import type {
+  AppSettings,
+  Operation,
+} from "../../../packages/shared-types/src";
+app.setName("CAD Copilot");
+if (process.env.CAD_COPILOT_TEST_DIR && !app.isPackaged)
+  app.setPath("userData", resolve(process.env.CAD_COPILOT_TEST_DIR));
+if (process.env.CAD_COPILOT_DATA_DIR)
+  app.setPath("userData", resolve(process.env.CAD_COPILOT_DATA_DIR));
+let window: BrowserWindow;
+let controller: Controller;
+const dev = process.env.CAD_COPILOT_DEV === "1" && !app.isPackaged;
+const resources = app.isPackaged
+  ? join(process.resourcesPath, "bridges")
+  : resolve("bridges");
+const settingsSchema = z
+  .object({
+    theme: z.enum(["dark", "light"]).optional(),
+    mode: z.enum(["ask", "plan", "automatic", "advanced"]).optional(),
+    model: z.string().max(200).optional(),
+    effort: z.string().max(30).optional(),
+    provider: z.literal("codex").optional(),
+    freecadUrl: z.string().max(300).optional(),
+    freecadToken: z.string().max(512).optional(),
+    codexPath: z.string().min(1).max(2048).optional(),
+    alwaysOnTop: z.boolean().optional(),
+    compact: z.boolean().optional(),
+  })
+  .strict();
+async function start() {
+  const directory = join(app.getPath("userData"), "workspace");
+  mkdirSync(directory, { recursive: true });
+  const secretPath = join(app.getPath("userData"), "bridge-secret.bin");
+  let token: string;
+  if (existsSync(secretPath)) {
+    if (!safeStorage.isEncryptionAvailable())
+      throw new Error("Windows secure credential storage unavailable.");
+    token = safeStorage.decryptString(readFileSync(secretPath));
+  } else {
+    if (!safeStorage.isEncryptionAvailable())
+      throw new Error("Windows secure credential storage unavailable.");
+    token = randomBytes(32).toString("hex");
+    writeFileSync(secretPath, safeStorage.encryptString(token));
+  }
+  let bounds: { width: number; height: number; x?: number; y?: number } = {
+    width: 1380,
+    height: 920,
+  };
+  try {
+    bounds = JSON.parse(readFileSync(join(directory, "window.json"), "utf8"));
+  } catch {
+    /* first launch */
+  }
+  window = new BrowserWindow({
+    ...bounds,
+    minWidth: 480,
+    minHeight: 600,
+    show: false,
+    backgroundColor: "#111418",
+    title: "CAD Copilot",
+    webPreferences: {
+      preload: join(__dirname, "../preload/index.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+    },
+  });
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.on("will-navigate", (event) => event.preventDefault());
+  window.webContents.session.setPermissionRequestHandler(
+    (_contents, _permission, callback) => callback(false),
+  );
+  controller = new Controller(
+    directory,
+    resources,
+    { freecadToken: token },
+    (event) => {
+      if (!window.isDestroyed()) window.webContents.send("app:event", event);
+    },
+  );
+  window.setAlwaysOnTop(controller.snapshot().settings.alwaysOnTop);
+  function handle(channel: string, fn: (...args: any[]) => unknown) {
+    ipcMain.handle(channel, (event, ...args) => {
+      if (
+        event.sender !== window.webContents ||
+        event.senderFrame !== window.webContents.mainFrame
+      )
+        throw new Error("IPC sender denied.");
+      return fn(...args);
+    });
+  }
+  handle("app:snapshot", () => controller.snapshot());
+  handle("app:diagnose", () => controller.diagnose());
+  handle("project:create", (name) =>
+    controller.createProject(z.string().max(120).parse(name)),
+  );
+  handle("project:select", (id) =>
+    controller.selectProject(z.string().uuid().parse(id)),
+  );
+  handle("cad:bind", (binding) =>
+    controller.bind(
+      z
+        .object({
+          sessionId: z.string().min(1).max(300),
+          documentId: z.string().min(1).max(2048),
+        })
+        .strict()
+        .parse(binding),
+    ),
+  );
+  handle("app:settings", async (value) => {
+    const settings = settingsSchema.parse(value);
+    const result = await controller.updateSettings(settings);
+    if (settings.freecadToken) {
+      token = settings.freecadToken;
+      writeFileSync(secretPath, safeStorage.encryptString(token));
+    }
+    window.setAlwaysOnTop(result.settings.alwaysOnTop);
+    if (settings.compact !== undefined)
+      window.setSize(settings.compact ? 520 : 1380, 920);
+    return result;
+  });
+  handle("project:privacy", (allow) =>
+    controller.setCloudAllowed(z.boolean().parse(allow)),
+  );
+  handle("agent:send", (prompt) =>
+    controller.send(z.string().trim().min(1).max(50000).parse(prompt)),
+  );
+  handle("agent:cancel", () => controller.cancel());
+  handle("cad:tool", (operation, args) => {
+    const op = z
+      .enum(Object.keys(operationSchemas) as [Operation, ...Operation[]])
+      .parse(operation);
+    return controller.runTool(op, args);
+  });
+  handle("cad:approve", (id, allow) =>
+    controller.approve(z.string().uuid().parse(id), z.boolean().parse(allow)),
+  );
+  handle("project:folder", () => shell.openPath(directory));
+  handle("bridge:install", async () => {
+    const selection = await dialog.showOpenDialog(window, {
+      title: "Choose the FreeCAD user Mod directory",
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (selection.canceled || !selection.filePaths[0])
+      return "Setup cancelled.";
+    const target = join(selection.filePaths[0], "CADCopilot");
+    if (existsSync(target))
+      throw new Error(
+        "CADCopilot addon already exists. Remove or back it up manually before reinstalling.",
+      );
+    mkdirSync(target, { recursive: true });
+    cpSync(join(resources, "freecad"), target, {
+      recursive: true,
+      filter: (path) =>
+        !path.includes("__pycache__") && !path.includes("tests"),
+    });
+    const exportRoot = join(directory, "exports");
+    mkdirSync(exportRoot, { recursive: true });
+    writeFileSync(
+      join(target, "config.json"),
+      JSON.stringify(
+        { host: "127.0.0.1", port: 9876, token, workspace: exportRoot },
+        null,
+        2,
+      ),
+    );
+    return `Installed bridge into ${target}. Restart FreeCAD, then run diagnostics. The local bridge token is in the addon config; keep that file private.`;
+  });
+  window.once("ready-to-show", () => window.show());
+  window.on("close", () =>
+    writeFileSync(
+      join(directory, "window.json"),
+      JSON.stringify(window.getNormalBounds()),
+    ),
+  );
+  if (dev) await window.loadURL("http://127.0.0.1:5173");
+  else await window.loadFile(join(__dirname, "../renderer/index.html"));
+}
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on("second-instance", () => {
+    window?.show();
+    window?.focus();
+  });
+  app
+    .whenReady()
+    .then(start)
+    .catch((error) => {
+      dialog.showErrorBox("CAD Copilot could not start", String(error));
+      app.quit();
+    });
+}
+app.on("window-all-closed", () => app.quit());
+let disposed = false,
+  disposing = false;
+app.on("before-quit", (event) => {
+  if (controller && !disposed) {
+    event.preventDefault();
+    if (!disposing) {
+      disposing = true;
+      void controller.dispose().finally(() => {
+        disposed = true;
+        app.quit();
+      });
+    }
+  }
+});

@@ -1,0 +1,217 @@
+export const PROTOCOL_VERSION = "1.0" as const;
+export type CadProgram = "freecad" | "solidworks";
+export type PermissionMode = "ask" | "plan" | "automatic" | "advanced";
+export type Operation =
+  | "list_documents"
+  | "get_model_state"
+  | "get_selection"
+  | "create_mounting_plate"
+  | "set_plate_length"
+  | "validate_plate"
+  | "export_step"
+  | "create_checkpoint"
+  | "restore_checkpoint";
+export interface CadDocument {
+  id: string;
+  name: string;
+  path?: string;
+  modified?: boolean;
+}
+export interface CadSession {
+  id: string;
+  program: CadProgram;
+  label: string;
+  installed: boolean;
+  running: boolean;
+  connected: boolean;
+  ready: boolean;
+  version?: string;
+  capabilities: Operation[];
+  documents: CadDocument[];
+  detail: string;
+  simulated?: boolean;
+}
+export interface CadBinding {
+  sessionId: string;
+  documentId: string;
+}
+export interface ToolRequest {
+  operation: Operation;
+  arguments: Record<string, unknown>;
+  binding: CadBinding;
+  taskId: string;
+}
+export interface ToolResult {
+  ok: boolean;
+  data?: unknown;
+  error?: { code: string; message: string };
+  checkpointId?: string;
+}
+export interface CadAdapter {
+  id: CadProgram;
+  probe(): Promise<CadSession[]>;
+  execute(request: ToolRequest, signal?: AbortSignal): Promise<ToolResult>;
+  dispose?(): Promise<void>;
+}
+export interface PlateParameters {
+  length: number;
+  width: number;
+  thickness: number;
+  holeDiameter: number;
+  holeOffset: number;
+  cornerRadius: number;
+}
+export const ACCEPTANCE_PLATE: PlateParameters = {
+  length: 100,
+  width: 80,
+  thickness: 5,
+  holeDiameter: 5.5,
+  holeOffset: 10,
+  cornerRadius: 5,
+};
+export interface ValidationCheck {
+  requirement: string;
+  status: "passed" | "failed" | "warning" | "not_evaluated" | "not_supported";
+  measured?: number | string | boolean;
+  expected?: number | string | boolean;
+  tolerance?: number;
+  method: string;
+}
+export interface ProviderModel {
+  id: string;
+  name: string;
+  efforts: string[];
+  defaultEffort?: string;
+}
+export interface ProviderStatus {
+  id: string;
+  name: string;
+  installed: boolean;
+  connected: boolean;
+  authenticated: boolean;
+  detail: string;
+  version?: string;
+  models: ProviderModel[];
+  capabilities: string[];
+}
+export interface AgentTool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+export interface AgentRequest {
+  prompt: string;
+  cwd: string;
+  model?: string;
+  effort?: string;
+  threadId?: string;
+  context: string;
+  tools: AgentTool[];
+  signal?: AbortSignal;
+}
+export type AgentEvent =
+  | { type: "text"; delta: string }
+  | { type: "progress"; message: string }
+  | { type: "thread"; threadId: string }
+  | { type: "error"; message: string }
+  | { type: "completed" };
+export type ToolHandler = (
+  name: string,
+  args: Record<string, unknown>,
+) => Promise<ToolResult>;
+export interface AiProvider {
+  id: string;
+  probe(): Promise<ProviderStatus>;
+  run(
+    request: AgentRequest,
+    onEvent: (event: AgentEvent) => void,
+    executeTool: ToolHandler,
+  ): Promise<void>;
+  cancel(): Promise<void>;
+  dispose(): Promise<void>;
+}
+export interface Message {
+  id: string;
+  role: "user" | "assistant" | "system";
+  text: string;
+  createdAt: string;
+}
+export interface Project {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  binding?: CadBinding;
+  threadId?: string;
+  messages: Message[];
+  requirements: string[];
+  decisions: string[];
+  operations: OperationRecord[];
+  cloudAllowed: boolean;
+}
+export interface OperationRecord {
+  id: string;
+  taskId: string;
+  operation: Operation;
+  binding: CadBinding;
+  startedAt: string;
+  result: ToolResult;
+}
+export interface AppSettings {
+  theme: "dark" | "light";
+  mode: PermissionMode;
+  model: string;
+  effort: string;
+  provider: string;
+  freecadUrl: string;
+  freecadToken: string;
+  codexPath: string;
+  alwaysOnTop: boolean;
+  compact: boolean;
+}
+export interface Diagnostics {
+  sessions: CadSession[];
+  providers: ProviderStatus[];
+  platform: string;
+  appVersion: string;
+  python: string;
+  timestamp: string;
+}
+export interface Approval {
+  id: string;
+  operation: Operation;
+  arguments: Record<string, unknown>;
+  binding: CadBinding;
+}
+export interface AppSnapshot {
+  projects: Project[];
+  activeProjectId: string;
+  settings: Omit<AppSettings, "freecadToken">;
+  diagnostics: Diagnostics;
+  busy: boolean;
+  events: AppEvent[];
+  approvals: Approval[];
+}
+export type AppEvent =
+  | { type: "snapshot"; snapshot: AppSnapshot }
+  | { type: "text"; projectId: string; delta: string }
+  | { type: "progress"; message: string; timestamp: string }
+  | { type: "error"; message: string };
+export interface DesktopApi {
+  snapshot(): Promise<AppSnapshot>;
+  diagnose(): Promise<AppSnapshot>;
+  createProject(name: string): Promise<AppSnapshot>;
+  selectProject(id: string): Promise<AppSnapshot>;
+  bind(binding: CadBinding): Promise<AppSnapshot>;
+  settings(settings: Partial<AppSettings>): Promise<AppSnapshot>;
+  send(prompt: string): Promise<void>;
+  cancel(): Promise<void>;
+  runTool(
+    operation: Operation,
+    args: Record<string, unknown>,
+  ): Promise<ToolResult>;
+  approve(id: string, allow: boolean): Promise<void>;
+  onEvent(listener: (event: AppEvent) => void): () => void;
+  openProjectFolder(): Promise<void>;
+  installFreecadBridge(): Promise<string>;
+}

@@ -1,0 +1,137 @@
+import { randomUUID } from "node:crypto";
+import type {
+  Approval,
+  CadAdapter,
+  CadBinding,
+  CadSession,
+  Operation,
+  OperationRecord,
+  PermissionMode,
+  ToolResult,
+} from "../../shared-types/src";
+import { operationSchemas, writeOperations } from "./tools";
+export interface BrokerOptions {
+  adapters: CadAdapter[];
+  getSessions: () => CadSession[];
+  approve: (approval: Approval, signal: AbortSignal) => Promise<boolean>;
+  log: (entry: OperationRecord) => void;
+}
+export class ToolBroker {
+  private active = false;
+  private uncertain = new Set<string>();
+  constructor(private options: BrokerOptions) {}
+  async execute(
+    operation: Operation,
+    args: unknown,
+    binding: CadBinding,
+    taskId: string,
+    mode: PermissionMode,
+    signal: AbortSignal,
+  ): Promise<ToolResult> {
+    binding = { ...binding };
+    const fail = (code: string, message: string): ToolResult => ({
+      ok: false,
+      error: { code, message },
+    });
+    if (signal.aborted)
+      return fail("CANCELLED", "Operation cancelled before admission.");
+    if (this.active)
+      return fail("BUSY", "Another CAD operation is in progress.");
+    const schema = Object.hasOwn(operationSchemas, operation)
+      ? operationSchemas[operation]
+      : undefined;
+    if (!schema) return fail("UNKNOWN_TOOL", "Unsupported CAD operation.");
+    const parsed = schema.safeParse(args);
+    if (!parsed.success) return fail("INVALID_ARGUMENTS", parsed.error.message);
+    const session = this.options
+      .getSessions()
+      .find((s) => s.id === binding.sessionId);
+    if (!session?.ready)
+      return fail(
+        "NOT_READY",
+        "The bound CAD session is not ready. Run diagnostics and reconnect.",
+      );
+    if (!session.capabilities.includes(operation))
+      return fail(
+        "NOT_SUPPORTED",
+        "This adapter does not support this operation.",
+      );
+    if (
+      binding.documentId === "__new__" &&
+      !["list_documents", "create_mounting_plate"].includes(operation)
+    )
+      return fail("DOCUMENT_REQUIRED", "Select an existing document first.");
+    if (
+      binding.documentId !== "__new__" &&
+      !session.documents.some((d) => d.id === binding.documentId)
+    )
+      return fail("STALE_DOCUMENT", "The bound document is no longer open.");
+    if (this.uncertain.has(session.id) && writeOperations.has(operation))
+      return fail(
+        "OUTCOME_UNKNOWN",
+        "A previous operation lost communication. Inspect the document and restart the bridge before further modifications.",
+      );
+    const adapter = this.options.adapters.find((a) => a.id === session.program);
+    if (!adapter) return fail("NO_ADAPTER", "CAD adapter unavailable.");
+    this.active = true;
+    try {
+      if (writeOperations.has(operation)) {
+        if (mode === "ask")
+          return fail(
+            "READ_ONLY",
+            "Ask only mode permits inspection. Choose Plan first or Automatic to modify CAD.",
+          );
+        if (mode !== "automatic") {
+          const approved = await this.options.approve(
+            {
+              id: randomUUID(),
+              operation,
+              arguments: parsed.data as Record<string, unknown>,
+              binding: { ...binding },
+            },
+            signal,
+          );
+          if (!approved || signal.aborted)
+            return fail("DECLINED", "CAD operation was declined or cancelled.");
+        }
+      }
+      if (signal.aborted)
+        return fail("CANCELLED", "Operation cancelled before execution.");
+      const request = {
+        operation,
+        arguments: parsed.data as Record<string, unknown>,
+        binding: { ...binding },
+        taskId,
+      };
+      // Do not abort transport after native execution starts: wait for its outcome, then stop subsequent calls.
+      const result = await adapter.execute(request);
+      if (result.error?.code === "OUTCOME_UNKNOWN")
+        this.uncertain.add(session.id);
+      this.options.log({
+        id: randomUUID(),
+        taskId,
+        operation,
+        binding: { ...binding },
+        startedAt: new Date().toISOString(),
+        result,
+      });
+      return result;
+    } catch (error) {
+      const result = fail(
+        "EXECUTION_ERROR",
+        error instanceof Error ? error.message : String(error),
+      );
+      this.options.log({
+        id: randomUUID(),
+        taskId,
+        operation,
+        binding: { ...binding },
+        startedAt: new Date().toISOString(),
+        result,
+      });
+      return result;
+    } finally {
+      this.active = false;
+    }
+  }
+}

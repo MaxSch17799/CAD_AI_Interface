@@ -1,0 +1,8 @@
+# Run inside FreeCAD. Set CAD_COPILOT_TOKEN and CAD_COPILOT_WORKSPACE or use config.json.
+from pathlib import Path
+import sys
+bridge_directory = str(Path(__file__).resolve().parent)
+if bridge_directory not in sys.path:
+    sys.path.insert(0, bridge_directory)
+import cad_copilot_bridge
+cad_copilot_bridge.start()
