@@ -25,8 +25,16 @@ Direct adapter execution passed create, validate, STEP export, length edit, vali
 
 Recovery restored the pre-edit checkpoint to a distinct valid 100 mm document while the original remained valid at 120 mm. Editable native copies were preserved. Desktop encrypted-token setup and real IPC/controller/broker validation also passed. The complete desktop chat then passed with four Plan first write approvals, real Codex, native creation/modification, validation and both STEP exports. This test found and fixed a renderer effect returning the scrolling API's Promise as a React cleanup value; an offline streaming regression was added. The addon was installed in the detected FreeCAD profile; autostart after restart remains unqualified.
 
-Real Electron development and packaged-executable smoke tests passed. Installer creation passed; full install/uninstall and shortcut lifecycle remains unqualified.
+Real Electron development and packaged-executable smoke tests passed. The per-user installer subsequently created desktop and Start Menu shortcuts. Uninstall and broad upgrade coverage remain open.
 
 Raw evidence is in ignored `artifacts/benchmark-*.json`, `agent-benchmark.json`, `recovery-live.json`, `local-setup.json`, and `desktop-live-freecad.png`. Reproduce the direct benchmark with `npm run benchmark:freecad` and a configured `CAD_COPILOT_TOKEN`. Development harnesses are `scripts/test-freecad-live.ps1`, `scripts/benchmark-agent.ts` and `scripts/test-recovery-live.ts`; they use a private ignored config and scratch outputs. Recovery reference copies use exclusive creation, so use a fresh output directory for another full run.
 
-SOLIDWORKS was tested separately: COM attachment succeeded, but revision dispatch failed with `TYPE_E_ELEMENTNOTFOUND`. No SOLIDWORKS modelling or Maker result is claimed.
+## SOLIDWORKS continuation
+
+The original PowerShell dispatch failure was resolved using compiled typed calls against the installed interop assembly. Revision `33.3.0` and native document enumeration succeed without registration repair. A persistent STA worker now exposes read-only native features/errors, solid-body volume/approximate bounds and selection references through the desktop broker.
+
+A separate synthetic native test created an editable 100 × 80 mm rectangle/extrusion, measured 40,000 mm³ at 5 mm depth, changed its native depth dimension to 6 mm, rebuilt and measured 48,000 mm³, then saved a new SLDPRT. This proves native creation/edit access, not full mounting-plate acceptance or fully constrained sketch acceptance. Only generated scratch documents were changed. Maker remains unverified.
+
+The live adapter test passed feature/body/selection inspection, stable handles across refreshes, inspection of a second inactive synthetic document, stale-session rejection and unsupported-write rejection. The desktop test passed real IPC/controller/broker inspection and selection, disabled unsupported controls and the running-instance CAD launch guard. Reports/screenshots are in ignored `artifacts/solidworks-*.json/png`; runners are documented in [SOLIDWORKS setup](solidworks.md).
+
+Type checking, production build and 21 TypeScript tests passed. Twelve unchanged Python bridge policy/transport tests remain part of the regression checks. Vite development startup again passed while printing the optimizer dependency-bundling message, confirming that line alone does not establish a startup failure.

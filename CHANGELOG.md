@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 — 2026-12-05
+
+- Installed the app per user with desktop/Start Menu shortcuts; development startup now reports each readiness stage and failures.
+- Added validated native CAD launch buttons and capability-aware document controls.
+- Fixed SOLIDWORKS dispatch with the installed typed interop API; added a persistent STA inspection worker, explicit document handles, native feature/body/selection inspection and worker lifecycle/timeout tests.
+- Passed live SOLIDWORKS synthetic sketch/extrusion, 5 to 6 mm depth edit, independent 40,000/48,000 mm³ volume reads and new native part save. This is separate from the pending full mounting-plate implementation.
+- Connected and pushed the main branch to the owner's GitHub repository.
+
 ## 0.1.0 — 2026-12-05
 
 - Initialized the local Git repository and preserved the complete project brief.

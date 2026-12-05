@@ -200,6 +200,7 @@ export type AppEvent =
 export interface DesktopApi {
   snapshot(): Promise<AppSnapshot>;
   diagnose(): Promise<AppSnapshot>;
+  launchCad(program: CadProgram): Promise<string>;
   createProject(name: string): Promise<AppSnapshot>;
   selectProject(id: string): Promise<AppSnapshot>;
   bind(binding: CadBinding): Promise<AppSnapshot>;

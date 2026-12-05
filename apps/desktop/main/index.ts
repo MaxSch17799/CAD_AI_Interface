@@ -17,6 +17,7 @@ import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { Controller } from "./controller";
+import { launchCad } from "./cad-launcher";
 import { operationSchemas } from "../../../packages/core/src/tools";
 import type {
   AppSettings,
@@ -112,6 +113,11 @@ async function start() {
   }
   handle("app:snapshot", () => controller.snapshot());
   handle("app:diagnose", () => controller.diagnose());
+  handle("cad:launch", (program) => {
+    if (controller.snapshot().busy)
+      throw new Error("Wait for the current task before launching CAD.");
+    return launchCad(z.enum(["freecad", "solidworks"]).parse(program));
+  });
   handle("project:create", (name) =>
     controller.createProject(z.string().max(120).parse(name)),
   );
@@ -188,7 +194,11 @@ async function start() {
     );
     return `Installed bridge into ${target}. Restart FreeCAD, then run diagnostics. The local bridge token is in the addon config; keep that file private.`;
   });
-  window.once("ready-to-show", () => window.show());
+  window.once("ready-to-show", () => {
+    window.show();
+    window.focus();
+    if (dev) console.log("[dev] CAD Copilot window is ready.");
+  });
   window.on("close", () =>
     writeFileSync(
       join(directory, "window.json"),
@@ -201,6 +211,7 @@ async function start() {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => {
+    if (window?.isMinimized()) window.restore();
     window?.show();
     window?.focus();
   });

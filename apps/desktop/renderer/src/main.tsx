@@ -128,6 +128,7 @@ function App() {
   const [settings, setSettings] = useState(false);
   const [result, setResult] = useState<ToolResult>();
   const [tab, setTab] = useState<"inspector" | "diagnostics">("inspector");
+  const [launchStatus, setLaunchStatus] = useState("");
   const end = useRef<HTMLDivElement>(null);
   async function act<T>(fn: () => Promise<T>): Promise<T | undefined> {
     try {
@@ -187,6 +188,9 @@ function App() {
   const config = snapshot.settings;
   const cad = snapshot.diagnostics.sessions.find(
     (s) => s.id === project.binding?.sessionId,
+  );
+  const hasDocument = cad?.documents.some(
+    (d) => d.id === project.binding?.documentId,
   );
   const provider = snapshot.diagnostics.providers.find(
     (p) => p.id === config.provider,
@@ -269,7 +273,9 @@ function App() {
                     {s.label}
                     <small>
                       {s.ready
-                        ? "Ready for automation"
+                        ? s.capabilities.includes("create_mounting_plate")
+                          ? "Ready for modelling"
+                          : "Ready for inspection"
                         : s.running
                           ? "Running · bridge unavailable"
                           : s.installed
@@ -277,6 +283,19 @@ function App() {
                             : "Not detected"}
                     </small>
                   </span>
+                  {s.installed && !s.running && (
+                    <button
+                      disabled={snapshot.busy}
+                      aria-label={`Open ${s.label}`}
+                      onClick={() =>
+                        act(async () =>
+                          setLaunchStatus(await api.launchCad(s.program)),
+                        )
+                      }
+                    >
+                      Open
+                    </button>
+                  )}
                 </div>
               ))
             ) : (
@@ -285,6 +304,11 @@ function App() {
               </p>
             )}
           </div>
+          {launchStatus && (
+            <p className="muted small" role="status">
+              {launchStatus}
+            </p>
+          )}
           <div className="sidebar-bottom">
             <button onClick={() => act(() => api.openProjectFolder())}>
               <FolderOpen size={16} /> Project files
@@ -327,7 +351,10 @@ function App() {
                   setSnapshot(
                     await api.bind({
                       sessionId: e.target.value,
-                      documentId: "__new__",
+                      documentId:
+                        snapshot.diagnostics.sessions.find(
+                          (s) => s.id === e.target.value,
+                        )?.documents[0]?.id ?? "__new__",
                     }),
                   ),
                 )
@@ -361,7 +388,11 @@ function App() {
                 )
               }
             >
-              <option value="__new__">New document</option>
+              <option value="__new__">
+                {cad?.capabilities.includes("create_mounting_plate")
+                  ? "New document"
+                  : "Open a document in CAD"}
+              </option>
               {cad?.documents.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name}
@@ -748,25 +779,41 @@ function App() {
                   </p>
                   <div className="tool-grid">
                     <button
-                      disabled={!cad?.ready || snapshot.busy}
+                      disabled={
+                        !hasDocument ||
+                        !cad?.capabilities.includes("get_model_state") ||
+                        snapshot.busy
+                      }
                       onClick={() => tool("get_model_state")}
                     >
                       <Layers size={15} /> Inspect
                     </button>
                     <button
-                      disabled={!cad?.ready || snapshot.busy}
+                      disabled={
+                        !hasDocument ||
+                        !cad?.capabilities.includes("get_selection") ||
+                        snapshot.busy
+                      }
                       onClick={() => tool("get_selection")}
                     >
                       <Box size={15} /> Selection
                     </button>
                     <button
-                      disabled={!cad?.ready || snapshot.busy}
+                      disabled={
+                        !hasDocument ||
+                        !cad?.capabilities.includes("validate_plate") ||
+                        snapshot.busy
+                      }
                       onClick={() => tool("validate_plate")}
                     >
                       <ShieldCheck size={15} /> Validate
                     </button>
                     <button
-                      disabled={!cad?.ready || snapshot.busy}
+                      disabled={
+                        !hasDocument ||
+                        !cad?.capabilities.includes("create_checkpoint") ||
+                        snapshot.busy
+                      }
                       onClick={() => tool("create_checkpoint")}
                     >
                       <FileBox size={15} /> Checkpoint
@@ -792,14 +839,20 @@ function App() {
                     </button>
                     <button
                       className="wide"
-                      disabled={!cad?.ready || snapshot.busy}
+                      disabled={
+                        !cad?.capabilities.includes("set_plate_length") ||
+                        snapshot.busy
+                      }
                       onClick={() => tool("set_plate_length", { length: 120 })}
                     >
                       Set length to 120 mm
                     </button>
                     <button
                       className="wide"
-                      disabled={!cad?.ready || snapshot.busy}
+                      disabled={
+                        !cad?.capabilities.includes("export_step") ||
+                        snapshot.busy
+                      }
                       onClick={() =>
                         tool("export_step", {
                           filename: `mounting-plate-${Date.now()}.step`,

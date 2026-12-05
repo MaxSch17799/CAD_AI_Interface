@@ -2,9 +2,13 @@
 
 A local Windows desktop engineering workspace built with Electron, React and TypeScript. Codex and CAD connect through separate adapters. This is an early development version implementing the first proof-of-concept slice of the [project brief](PROJECT_BRIEF.txt), not the completed universal engineering platform.
 
-Implemented: real Codex App Server streaming and tool calls, local SQLite projects, explicit cloud consent, document-bound CAD tools, Plan first approvals, cancellation, diagnostics, dark/light themes, compact/always-on-top modes, and a restricted native FreeCAD reference-part bridge. The SOLIDWORKS adapter currently performs installation/COM/document diagnostics only.
+Implemented: real Codex App Server streaming and tool calls, local SQLite projects, explicit cloud consent, document-bound CAD tools, Plan first approvals, cancellation, diagnostics, dark/light themes, compact/always-on-top modes, and a restricted native FreeCAD reference-part bridge. The SOLIDWORKS adapter now provides live typed-API document, feature, solid-body and selection inspection. Its modelling tools are not enabled.
 
-## Run
+## Open the installed app
+
+Double-click **CAD Copilot** on the Windows desktop or in the Start Menu. The app is installed per user under `%LOCALAPPDATA%\Programs\CAD Copilot`; Node, npm and a terminal are unnecessary for this installed build. CAD applications and providers remain separate installations. Run **Check connections**, then use **Open** beside an installed, stopped CAD application.
+
+## Develop and build
 
 Requirements: Windows 10/11, Node.js 22.13+ (development tested with 25.1.0), npm, an official Codex installation, and FreeCAD for live native modelling. The installer bundles Electron; the development source requires Node/npm. FreeCAD and AI providers are separate installations.
 
@@ -12,6 +16,8 @@ Requirements: Windows 10/11, Node.js 22.13+ (development tested with 25.1.0), np
 npm.cmd ci
 npm.cmd run dev
 ```
+
+The development command prints renderer/server/process/window readiness and stays running until the desktop closes. Vite's initial "bundling dependencies..." message is normal; it is not a completion prompt. If startup fails, the command now prints the error. Use the desktop shortcut for ordinary use.
 
 For a production build:
 
@@ -26,7 +32,7 @@ Build a Windows NSIS installer with desktop and Start Menu shortcuts:
 npm.cmd run package:win
 ```
 
-The generated development installer is unsigned and has no automatic updater. Build output is in `release/`, ignored by Git. Branding is configured in `package.json`, the main-process name, renderer title and SVG icon component; no external logos are embedded.
+The generated installer is unsigned and has no automatic updater. Build output is in `release/`, ignored by Git. Branding is configured in `package.json`, the main-process name, renderer title and SVG icon component; no external logos are embedded.
 
 ## First workflow
 
@@ -39,6 +45,10 @@ The generated development installer is unsigned and has no automatic updater. Bu
 7. Export STEP or restore a recovery checkpoint from the inspector. Restore opens a separate native document and retains the original. Cancellation does not roll back changes.
 
 The reference workflow passed against **FreeCAD 26.3 and real Codex**, including both constrained native models, measured geometry, STEP round trips and checkpoint recovery. See [validation evidence](docs/validation-2026-12-05.md) and [STATUS.md](STATUS.md) for scope and limitations. Unavailable CAD is never represented as a fake connected session. See [local setup](docs/local-setup.md) for the portable installation configured on this machine.
+
+## SOLIDWORKS inspection
+
+Start your licensed SOLIDWORKS installation, check connections, select its session and an open document, then use **Inspect** or **Selection**. With project cloud consent, Codex can call these same read-only tools. The connector uses the installed interop assembly on a dedicated STA worker and retains explicit document handles; switching the active CAD document does not redirect an inspection. Measurements use mm and mm³; body bounds are explicitly approximate. See [SOLIDWORKS setup and live tests](docs/solidworks.md) for what has passed and the remaining modelling work.
 
 ## Verification
 

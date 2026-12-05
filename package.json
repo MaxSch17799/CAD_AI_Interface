@@ -1,6 +1,6 @@
 {
   "name": "cad-copilot",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Local AI engineering workspace for native CAD automation",
