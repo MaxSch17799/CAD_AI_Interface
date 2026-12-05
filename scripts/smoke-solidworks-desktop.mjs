@@ -19,43 +19,46 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(String(error)));
   await page
-    .getByRole("button", { name: "Check connections", exact: true })
+    .getByRole("button", { name: "Work in SOLIDWORKS", exact: true })
     .click();
-  await page
-    .getByText("Ready for inspection", { exact: true })
-    .waitFor({ timeout: 30000 });
   const snapshot = await page.evaluate(() => window.cadCopilot.snapshot());
   const session = snapshot.diagnostics.sessions.find(
     (s) => s.program === "solidworks",
   );
-  const document = session.documents.find((d) =>
-    /sw-synthetic-.+\.SLDPRT$/i.test(d.path || ""),
-  );
-  if (!document) throw new Error("Synthetic SOLIDWORKS part is not open.");
-  await page
-    .getByRole("combobox", { name: "CAD session" })
-    .selectOption(session.id);
+  const document =
+    session.documents.find((d) => /Dice.+\.SLDPRT$/i.test(d.path || "")) ||
+    session.documents.find((d) => /\.SLDPRT$/i.test(d.path || ""));
+  if (!document)
+    throw new Error("Open a synthetic saved SOLIDWORKS part first.");
   await page
     .getByRole("combobox", { name: "CAD document" })
     .selectOption(document.id);
-  await page.getByRole("button", { name: "Inspect", exact: true }).click();
   await page
-    .locator(".native-features")
-    .getByText("CADCopilotSmokeBlock")
-    .waitFor();
+    .getByRole("button", { name: "Refresh model", exact: true })
+    .click();
+  await page.locator(".native-features").waitFor();
+  const after = await page.evaluate(() => window.cadCopilot.snapshot());
+  const project = after.projects.find((p) => p.id === after.activeProjectId);
+  const read = project.operations.find(
+    (o) => o.operation === "get_model_state",
+  );
   if (
-    !(await page
-      .getByRole("button", { name: "Validate", exact: true })
-      .isDisabled())
+    !read?.result.ok ||
+    read.result.data.name !== document.name ||
+    !read.result.data.solidBodies?.length
   )
-    throw new Error("Unsupported validation appears enabled.");
+    throw new Error("Native part inspection did not match selected document.");
   const running = await page.evaluate(() =>
     window.cadCopilot.launchCad("solidworks"),
   );
   if (!running.includes("already running"))
     throw new Error("Launcher did not guard running instance.");
   await page.getByRole("button", { name: "Selection", exact: true }).click();
-  await page.getByText('"selection":', { exact: false }).waitFor();
+  await page.waitForFunction(async () =>
+    (await window.cadCopilot.snapshot()).projects.some((p) =>
+      p.operations.some((o) => o.operation === "get_selection" && o.result.ok),
+    ),
+  );
   if (errors.length) throw new Error(errors.join("\n"));
   mkdirSync("artifacts", { recursive: true });
   await page.screenshot({ path: "artifacts/solidworks-desktop-live.png" });
@@ -66,8 +69,8 @@ try {
         passed: true,
         realElectron: true,
         realSolidworks: true,
-        errors,
         document,
+        errors,
         launchGuard: running,
       },
       null,
@@ -75,7 +78,7 @@ try {
     ),
   );
   console.log(
-    "PASS: desktop IPC/broker/live SOLIDWORKS inspection and selection, capability-aware controls, and running-instance launch guard.",
+    "PASS: desktop IPC/broker/live SOLIDWORKS inspection and selection, explicit target, model details and running-instance launch guard.",
   );
 } finally {
   await app.close();

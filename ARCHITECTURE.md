@@ -1,6 +1,6 @@
 # Architecture
 
-Version 0.1 uses Electron main/preload/React renderer, one typed application controller, a provider manager boundary, one CAD tool broker, replaceable CAD adapters and SQLite persistence. FreeCAD's embedded Python owns native geometry; Windows PowerShell/.NET owns the initial SOLIDWORKS COM probe. There is no hosted backend.
+Version 0.3 uses Electron main/preload/React renderer, one typed application controller, a provider manager boundary, one CAD tool broker, replaceable CAD adapters and SQLite persistence. FreeCAD's embedded Python owns native geometry; a Python STA worker owns native SOLIDWORKS modelling, with typed PowerShell/.NET inspection as a runtime fallback. There is no hosted backend.
 
 ```text
 React renderer -> narrow isolated preload -> validated Electron IPC
@@ -10,9 +10,9 @@ React renderer -> narrow isolated preload -> validated Electron IPC
                          Codex App Server          CAD tool broker
                          stdio JSONL                /           \
                          dynamic tools ----------> /             \
-                                         FreeCAD HTTP         SOLIDWORKS STA probe
-                                         authenticated        installed/running/COM/documents
-                                         loopback             inspection only
+                                         FreeCAD HTTP         SOLIDWORKS STA worker
+                                         authenticated        native features/checkpoints/files
+                                         loopback             restricted feature plans
                                          |
                                          Qt GUI dispatch -> native Sketcher/PartDesign
 ```
@@ -29,7 +29,7 @@ Each task captures a session/document binding before work starts. UI target chan
 
 ## Security boundaries
 
-- Sandboxed renderer, `contextIsolation:true`, `nodeIntegration:false`; only typed preload methods. Main IPC checks sender and main frame, schemas and limits. Remote navigation/windows and browser permission requests are denied. Text is rendered as React text rather than raw untrusted HTML.
+- Sandboxed renderer, `contextIsolation:true`, `nodeIntegration:false`; only typed preload methods. Main IPC checks sender and main frame, schemas and limits. Remote navigation/windows and browser permission requests are denied. Assistant Markdown skips HTML, images and clickable remote links; user text remains plain text.
 - Local bridge requires a 256-bit bearer token, binds 127.0.0.1, rejects browser Origin, limits JSON requests to 1 MiB and exposes an operation allowlist. It is not an OS sandbox. FreeCAD documents/addons are trusted code and native CAD retains user privileges.
 - Ask only rejects writes. Plan first and Advanced use single-use per-operation approvals; Automatic permits only the predefined operations. Arbitrary Python/macros are unavailable. Exports permit a new filename within the configured directory and never overwrite existing files.
 - Every project defaults to cloud disabled. Enabling cloud permits prompts, selected project context, conversation and CAD tool results to the chosen provider. No attachment upload is implemented. No private model reasoning is stored or displayed.
@@ -38,7 +38,7 @@ Each task captures a session/document binding before work starts. UI target chan
 
 ## Persistence, recovery and cancellation
 
-SQLite stores neutral engineering projects/messages/decisions/requirements/operation history and preferences. Credentials are excluded from SQLite. Window bounds are separate local JSON; operation results append to local JSONL. The controller caps stored operation history at 500 and visible activity at 80. The schema currently has one migration level; import/export, retention and archival remain future work.
+SQLite stores neutral engineering projects/messages/decisions/requirements/operation history and preferences. Credentials are excluded from SQLite. Window bounds are separate local JSON; operation results append to local JSONL. The controller caps stored operation history at 500 and visible activity at 80. The schema currently has one migration level; project naming/rename/archive/restore are persisted in the neutral project payload. Import/export and retention remain future work.
 
 Native FreeCAD snapshots are created before model creation and length changes. Restore opens a separate snapshot copy, preserving the original. Snapshot registrations are currently bridge-session-local; files persist but automatic restart recovery is not implemented. Assemblies/external references are outside the current tool surface.
 
@@ -48,12 +48,18 @@ Cancellation aborts pending approvals and blocks subsequent tools. A started nat
 
 The generated document contains a parameter spreadsheet, metadata on the native Body, constrained rectangle sketch, Pad, dimensionally constrained hole sketch, through-all Pocket and vertical corner Fillet. Expressions preserve edge offsets after length changes. Fillet edges are selected geometrically. Actual final BRep bounds, cylinders/radii/positions/areas, volume, solid validity, native constraints and rebuild states drive validation. STEP is re-imported and checked for valid single-solid volume agreement. These paths and separate-document checkpoint restoration passed live on FreeCAD 26.3, both directly and through Codex. The desktop IPC/controller/broker also passed live geometry validation.
 
-Voice, attachments, manufacturing profiles, general modelling, assemblies, drawings, preview, raw LLM loops and third-party plugins remain roadmap items. No empty pretend modules were added for them.
+Voice, attachments, manufacturing profiles, unrestricted modelling, assemblies, drawings, preview, raw LLM loops and third-party plugins remain roadmap items. No empty pretend modules were added for them.
 
-## SOLIDWORKS inspection and desktop launch
+## SOLIDWORKS native modelling and desktop launch
 
-A persistent Windows PowerShell STA worker compiles the small C# inspection layer against the interop assembly belonging to the registered installation. All COM calls remain typed and on that thread; PowerShell COM dynamic dispatch is avoided. Framed JSONL over private child-process pipes replaces loopback/network access for this connector. Responses correlate by ID, requests time out, and process failure settles all pending calls without replay. The controller disposes workers during graceful shutdown.
+The default per-user Python/pywin32 STA worker imports the pinned MIT library from bridges/solidworks/vendor. The upstream server is not started. Main-process and worker boundaries both allowlist operations, while strict Zod schemas accept bounded declarative feature plans (no arbitrary code or paths). All COM remains on the worker main thread. A stdin reader thread only queues requests and cancellation flags. Without this runtime the C# inspection worker compiles against the installed interop assembly on a PowerShell STA thread.
 
-Session IDs include a random worker generation. Document handles are random IDs retained with COM identity references; every call re-enumerates the open documents and resolves the captured handle, never the active document. These IDs are not persistent file identities. Native destroy-event tracking and close/reopen race coverage remain prerequisites to broad editing. The exposed capabilities are inspection only; native smoke creation is a separate explicit development runner.
+Private JSONL pipes correlate responses by monotonically increasing IDs. Feature progress is a separate message. Completed execution IDs are cached in-worker; changed/expired reused IDs are rejected. Process failure settles pending calls; writes with uncertain outcomes lock the broker and are not replayed. A new worker has a new session generation. Same-worker caching is not a crash transaction log.
 
-CAD launch IPC accepts only the two supported program enums, discovers installed executables from registration/known installation roots, refuses to start another already-running instance, and does not accept a path or command from the renderer. The per-user installer creates desktop and Start Menu shortcuts to the packaged executable; Vite is development-only.
+Document handles retain explicit COM identity and are checked against open documents before each feature. Upstream helpers activate the bound document when required and restore the former active document after the tool. They do not redirect to an unrelated active model. Process identity is rechecked and ambiguous multiple instances are rejected. Handles are session-local, not persistent geometry references; native destruction-event races require more qualification before arbitrary user-file editing.
+
+New part plans require a configured native template and create a native copy checkpoint before any feature. All steps are covered by one immutable approval. Only project-owned parts can receive modifications. Native saved outputs are recorded in a canonical-path ownership manifest under projects/<project-id>; reconnect can recognise those files. Output paths reject traversal, existing destinations and redirected directories. External documents are inspectable. Later modifications remain dirty until native Save or Save native copy is requested. Restore opens a distinct copy. Checkpoint registration is still session-local; files persist.
+
+Actual native body integrity, volume, extreme-point bounds, feature errors and sketch constraints are reported; structural/design intent acceptance and SOLIDWORKS STEP geometric round trips remain open. Failed plans retain partial state and stop; cancellation waits for the current feature and starts no further steps. No forced native interruption or automatic full rollback is promised.
+
+CAD launch IPC accepts only the two supported program enums, discovers installed executables from registration/known roots and refuses a second running instance. The per-user installer creates desktop and Start Menu shortcuts; Vite is development-only.

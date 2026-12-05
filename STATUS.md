@@ -1,54 +1,53 @@
-# Project status — 5 December 2026
+# Project status - 5 December 2026
 
-The first real Codex + FreeCAD reference workflow is working. This is a proof-of-concept desktop increment, not the complete production engineering platform in PROJECT_BRIEF.txt. Phase 0 research/architecture and Phase 1's FreeCAD reference acceptance are delivered; SOLIDWORKS read-only inspection now works, and broader MVP work remains open.
+Version 0.3.0 adds real SOLIDWORKS modelling and a project-oriented workflow to the existing Codex + FreeCAD reference implementation. This is a working development increment, not the complete universal engineering platform in PROJECT_BRIEF.txt.
 
 ## Implemented
 
-- Electron/React/TypeScript desktop app: secure preload/validated IPC, SQLite projects and provider-neutral context, model/effort choices, streaming, readable native validation, diagnostics, dark/light themes, compact/always-on-top modes and persisted bounds. Full live chat with four Plan first write approvals, Codex and FreeCAD passed; a scrolling/React cleanup crash found by that test was fixed and covered by an offline renderer regression.
-- Canonical broker: strict arguments, capabilities, explicit immutable task binding, Ask only/Plan first/Automatic permissions, single-use write approvals, serialized execution, cancellation-before-admission and unknown-outcome write lock.
-- Official Codex App Server: managed existing sign-in, discovery, streaming/final fallback, dynamic tools, thread signature checks, cancellation/timeouts/process errors. Unrelated shell/apps/plugins/hooks/browser/computer/MCP tools are disabled per CAD thread; unsupported approvals fail closed.
-- Real FreeCAD bridge: authenticated loopback HTTP, GUI-thread dispatch, spreadsheet-driven constrained native sketches, Pad, four-hole Pocket, corner Fillet, editable length, independent BRep checks, native checkpoints, separate-document restore and STEP round-trip verification.
-- Actual selection references and native feature inspection. Official MCP SDK server factory invokes the same broker callback; no standalone packaged MCP launcher yet.
-- SOLIDWORKS persistent STA worker with typed installed interop: revision, document enumeration, native feature/error tree, solid-body volume/approximate bounds and selection references. Explicit session/document handles; modelling capabilities remain disabled. A separate native scratch test passed sketch/extrusion, depth edit, measured volumes and native save.
-- Reference benchmark and recovery runners, unit/contract/security/transport tests, real Electron and provider smoke scripts, unsigned NSIS installer and complete continuation/setup/research documentation.
+- Electron/React/TypeScript desktop app with secure preload/validated IPC, local SQLite projects, explicit cloud consent, official Codex sign-in, model/effort choices, streaming, themes, compact/always-on-top and persisted window bounds.
+- Project create/name/rename/archive/restore, with history, CAD context, files and consent retained. Archived projects cannot initiate tasks through main-process APIs.
+- Clickable CAD applications, capability descriptions and an explicit application/document target above each request. Explicit SOLIDWORKS prompts are blocked while FreeCAD is selected. Model details separates native features/measurements/checks from Connections/setup.
+- Canonical broker: strict arguments, immutable task/session/document binding, Ask only/Plan first/Automatic permissions, one approval per complete native feature plan, serialized execution, cancellation and uncertain-outcome write lock.
+- Official Codex App Server dynamic tools and native auth. Unrelated shell/apps/plugins/hooks/browser/computer/MCP tools are disabled for CAD threads. Safe Markdown and paragraph separation between assistant items.
+- FreeCAD: authenticated GUI-thread dispatch; constrained spreadsheet-driven mounting plate, Pad/Pocket/Fillet, length edit, independent BRep validation, native snapshots, separate-copy restore and STEP round trips.
+- SOLIDWORKS: private Python/pywin32 STA worker using pinned MIT library source; new native parts and bounded plans for boxes/cylinders/discs/profiles/holes/pockets/fillets/chamfers/shells/dimensions/patterns. Only project-owned parts accept edits. Native-file ownership manifests survive connection restart.
+- SOLIDWORKS native model/selection/face/edge/dimension/mass inspection, checkpoint/restore, native copy save and STEP output. New builds automatically save native files; later modifications remain dirty until a save action. Missing Python runtime falls back to typed C# inspection.
+- Native feature progress, between-feature cancellation, same-worker request result caching and project-bound file outputs. Checkpoints precede modifications; failures stop with partial state retained.
+- Per-user Windows installer, desktop/Start Menu shortcuts and CAD launch buttons. GitHub origin/main configured and pushed.
 
-## Verification evidence
+## Verification
 
-| Check                | Result and scope                                                                                                                                                                                     |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| TypeScript and build | Passed                                                                                                                                                                                               |
-| npm test             | 21 passed: broker/protocol mock contracts, SQLite reopen, real local HTTP client transport and official SDK in-memory MCP; no engine implied by these tests                                          |
-| Python tests         | 12 passed: policies and actual HTTP authentication/origin/allowlist with a fake dispatcher                                                                                                           |
-| Real Electron        | Development and packaged executable startup, isolated preload/no renderer Node, benchmark prompt, dark/light settings and screenshots passed                                                         |
-| Real Codex           | Installed 0.162.0-alpha.17.2: managed auth, discovered models, stream/final response and real tool calls passed                                                                                      |
-| Direct live FreeCAD  | 26.3: 100 × 80 × 5 mm plate, four Ø5.5 holes at 10 mm offsets, R5 corners; 120 mm length edit; both native sketches fully constrained; geometry/rebuild/STEP round trips passed                      |
-| Real Codex + FreeCAD | Same six create/validate/export/edit/validate/export operations passed; independent checks outside the agent confirmed both states                                                                   |
-| Live recovery        | Restored a distinct valid 100 mm copy; original remained valid at 120 mm. Editable FCStd copies preserved                                                                                            |
-| Desktop + live CAD   | Matching encrypted token, addon installation in detected profile and native validation through real IPC/controller/broker passed                                                                     |
-| SOLIDWORKS           | 2025 Student: typed dispatch fixes the PowerShell binding failure. Live inspection passed; separate scratch native create/edit/volume/save passed. Full mounting-plate acceptance is not implemented |
-| Packaging            | Per-user NSIS install and desktop/Start Menu shortcuts qualified; executable startup passed. Uninstall/upgrade lifecycle still needs broad coverage                                                  |
-| Audit                | Production dependencies: zero reported vulnerabilities. Development tooling: 11 moderate Electron Builder/transitive glob/minimatch advisories; high tar issues addressed by override                |
+| Check                            | Result and scope                                                                                                                                                                                              |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TypeScript / production build    | Passed                                                                                                                                                                                                        |
+| TypeScript tests                 | 24 passed across seven files: broker, protocol, transport, SQLite and project/schema contracts                                                                                                                |
+| Python tests                     | 12 passed: FreeCAD policy/authentication/HTTP transport using a fake native dispatcher                                                                                                                        |
+| Desktop UI                       | Real Electron startup/security/theme/stream regression and clickable target/project lifecycle/safe Markdown tests passed                                                                                      |
+| Codex + SOLIDWORKS               | Full real desktop chat passed one approved 44-step plan: 20 mm die, R1.5 edges, 21 cylindrical recesses and 0.15 mm chamfers; saved native SLDPRT                                                             |
+| Independent native dice reads    | 20 x 20 x 20 mm, volume 7769.734281382006 mm3, one solid, Check2 zero, zero feature errors, all sketches fully defined; 66 native feature-tree entries                                                        |
+| Native recovery boundaries       | Passed duplicate request without duplicate creation, ownership after worker restart, cross-project/stale-session rejection, cancellation before next feature, separate-copy restore and original preservation |
+| Direct native SOLIDWORKS         | General block/fillet and complete dice creation/STEP file output passed; STEP geometric round trip not evaluated                                                                                              |
+| FreeCAD prior live qualification | Real Codex 100/120 mm plates, actual native dimensions/constraints, STEP round trips and separate-copy recovery passed                                                                                        |
+| Packaging                        | v0.3 NSIS upgrade exited zero; packaged startup/native inspection and installed startup with saved Codex, FreeCAD and SOLIDWORKS connections passed                                                           |
 
-See docs/validation-2026-12-05.md for measurements, methods and reproduction. Seventeen geometric/native checks passed per state; structural strength was explicitly not evaluated. Raw reports/screenshots/native files/generated schemas are ignored artifacts, never represented as mock proof.
+The first full SOLIDWORKS chat exposed a five-minute transport limit near feature 42/44. It reported OUTCOME_UNKNOWN and did not replay. The feature-plan deadline was extended to 15 minutes; the complete chat then passed. Contract/mock tests do not establish native support. See docs/validation-2026-12-05.md for evidence and reproduction.
 
 ## Machine setup
 
-User approved FreeCAD installation. The elevated installer exited before completion; the official portable 26.3 build was hash-verified and installed per user. The addon is installed under the detected v26-3 Mod directory, and the desktop has its matching encrypted token. The live test process and scratch documents remain available. See docs/local-setup.md for exact paths. Cloud processing remains disabled by default in the configured desktop project.
+FreeCAD 26.3 official hash-verified portable installation and configured addon/token are available. SOLIDWORKS 2025 Student revision 33.3.0 is running with a configured part template. Its separate per-user Python/pywin32 runtime is installed; the app packages the pinned MIT library and licence. Native engines are not bundled. Default project cloud consent is false. See docs/local-setup.md and adapter guides.
 
-## Known limitations and remaining work
+## Remaining scope
 
-1. SOLIDWORKS inspection works through typed COM, without registration repair. UI modelling remains disabled. Next: review/adapt the MIT upstream modelling tools behind the broker; add mounting-plate geometry, native checkpoints, explicit document routing and verified exports. The scratch extrusion test is not mounting-plate acceptance. Maker/Connected remains unverified. Document handles are session-local; native destroy-event tracking and close/reopen race coverage are required before general editing.
-2. Codex dynamic tools are experimental. Neutral context survives restart, but direct thread resume requires an in-memory known signature. Unknown protocol requests fail closed.
-3. Native snapshots persist, but checkpoint registration is bridge-session-local. Restore opens a separate document and preserves the original. No crash manifest, retention manager or assembly reference backup yet.
-4. FreeCAD addon restart/autostart still requires qualification; the first real run used the test macro. The installed addon is configured for the normal desktop export directory; the current test bridge uses ignored artifacts/freecad-exports.
-5. Session IDs include a random bridge generation. Generic close/reopen native-document-name reuse needs stronger lifetime identity before broad user-document editing. Persistent face/edge references and late-result polling remain open.
-6. Unknown native outcomes block further writes until restart/inspection; no automatic replay. Started native operations cannot safely be force-cancelled. Cancellation is independent of rollback.
-7. CAD/addons/native documents are trusted and not OS-sandboxed. The addon needs a private plaintext token; the desktop copy is encrypted. No unrestricted Python endpoint exists.
-8. Voice, images/PDF/DOCX inputs, annotation, actual embedded preview, general modelling, drawings/assemblies/sheet metal, manufacturing/engineering profiles, Claude/local models, project import/export/archive and third-party plugin loading are planned, not complete.
-9. UI CAD launch buttons and a terminal-free desktop shortcut are installed. Connections refresh on demand; continuous reconnect monitoring and a comprehensive setup wizard remain open. The installer is unsigned, uses the Electron icon, and has no updater. The repository is connected to the owner's GitHub origin; no owner source licence was selected.
+1. Broader native feature combinations, arbitrary external-part editing, assemblies/drawings/sheet metal, spherical dimples and robust persistent face references remain open. General destruction-event/close-reopen races need more coverage. Maker/Connected is unverified.
+2. Validation establishes performed geometry/native checks, not all design intent, fair dice balance, manufacturing suitability or strength. SOLIDWORKS STEP geometric re-import remains open.
+3. Checkpoint files persist but registration is connection-local. Durable crash recovery, retention and referenced assemblies need implementation. Saved-part ownership resume is not a native crash transaction journal.
+4. Unknown outcomes block writes until restart/rebind and inspection. Started native operations cannot safely be force-stopped. Cancel and restore are separate actions.
+5. FreeCAD addon autostart/reconnect qualification is incomplete; the current live test bridge used a macro. Its legacy export directory is separate from project-specific SOLIDWORKS outputs.
+6. Codex dynamic tools are experimental. Neutral history persists; direct thread reuse requires a known in-memory signature. Unknown protocol requests fail closed.
+7. Voice, attachments, annotations, embedded 3D preview, engineering/manufacturing profiles, more providers, project import/export and third-party plugin loading are planned.
+8. Native CAD/addons/runtime code are trusted, not OS-sandboxed. No arbitrary Python endpoint is exposed. The FreeCAD addon needs a private plaintext token; desktop storage is encrypted.
+9. Continuous monitoring, a complete runtime setup wizard, signed branding/updater and broad upgrade/uninstall coverage remain open. No owner source licence was selected.
 
-## Run and continue
+## Run
 
-Double-click the installed CAD Copilot desktop icon. For development, use npm.cmd ci then npm.cmd run dev, or npm.cmd run build and npm.cmd start. npm.cmd run package:win writes the installer under release/. CAD_COPILOT_DATA_DIR optionally overrides local storage. README.md and adapter guides contain setup details.
-
-Next: qualify addon autostart/durable recovery, extend the working typed SOLIDWORKS connector with reviewed upstream modelling, expand native modelling/selection tests, then multimodal input and the complete MVP connection lifecycle. Keep every unsupported capability explicit.
+Double-click CAD Copilot on the desktop. Development: npm.cmd ci, then npm.cmd run dev. Production source build: npm.cmd run build then npm.cmd start. npm.cmd run package:win writes the NSIS installer to release/. CAD_COPILOT_DATA_DIR overrides local storage for isolated acceptance runs.

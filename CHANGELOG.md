@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 - 2026-12-05
+
+- Added restricted native SOLIDWORKS feature plans, new-part creation, project-owned edits, checkpoints/restore, geometry inspection and native/STEP outputs through the broker. Preserved pinned upstream MIT source and notices.
+- Replaced ambiguous CAD readiness cards with selectable applications, explicit request targets and capability descriptions. Blocked explicit SOLIDWORKS requests while FreeCAD is selected.
+- Added project naming, renaming, archiving/restoration and main-process archived-state guards.
+- Reworked Inspector as Model details, with measured geometry, native features, performed checks, selection and file/recovery actions. Connections has separate setup information.
+- Added readable safe Markdown and paragraph separation between Codex message items; whole feature plans receive one concrete approval.
+- Added ownership manifests, cooperative between-feature cancellation, same-worker request result caching and live native/UI acceptance runners. Extended feature-plan timeout after a 44-step real chat exposed the original limit.
+
 ## 0.2.0 — 2026-12-05
 
 - Installed the app per user with desktop/Start Menu shortcuts; development startup now reports each readiness stage and failures.

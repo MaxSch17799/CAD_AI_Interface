@@ -38,3 +38,19 @@ A separate synthetic native test created an editable 100 × 80 mm rectangle/extr
 The live adapter test passed feature/body/selection inspection, stable handles across refreshes, inspection of a second inactive synthetic document, stale-session rejection and unsupported-write rejection. The desktop test passed real IPC/controller/broker inspection and selection, disabled unsupported controls and the running-instance CAD launch guard. Reports/screenshots are in ignored `artifacts/solidworks-*.json/png`; runners are documented in [SOLIDWORKS setup](solidworks.md).
 
 Type checking, production build and 21 TypeScript tests passed. Twelve unchanged Python bridge policy/transport tests remain part of the regression checks. Vite development startup again passed while printing the optimizer dependency-bundling message, confirming that line alone does not establish a startup failure.
+
+## Version 0.3 native modelling and workflow acceptance
+
+The restricted Python STA connector now exposes broker-approved native feature plans. Pinned upstream source/version/licence and runtime setup are documented in solidworks.md and THIRD_PARTY_NOTICES.md.
+
+- Direct new block/fillet creation passed. The direct dice runner completed 44 steps and wrote native/STEP files.
+- The full real Codex + Electron + SOLIDWORKS chat passed one complete-plan approval, 44 native steps and native saving. It independently read the final faces/dimensions/native checks. Result: 20 x 20 x 20 mm, 7769.734281382006 mm3, one solid, Check2 zero, no feature errors, all sketches fully defined and 66 native feature-tree entries.
+- Dice pips are cylindrical diameter-3 mm recesses, 0.8 mm deep. Opposite face counts sum to seven. Feature-edge chamfers may also include the pip floor edges. Spherical pips, dice fairness, manufacturing suitability and strength were not verified.
+- A first full chat exceeded the original five-minute worker timeout near feature 42/44. Unknown outcome was reported and the request was not replayed. A 15-minute feature-plan deadline allowed the subsequent complete run to pass.
+- A separate native boundary runner passed cached duplicate creation without an extra document, project ownership after worker restart, cross-project/stale-session rejection, cooperative cancellation before the next feature, separate-copy checkpoint recovery and preservation of the original.
+- Real Electron UI acceptance passed clickable CAD targets, project create/rename/archive/restore, archived read-only state, target summary, consent preservation and safe Markdown. Standard startup/preload isolation/theme/stream tests passed.
+- Type checking/build, 24 TypeScript tests and 12 Python tests passed. Unit tests use mocks/fake dispatchers where described; the native reports are separate evidence.
+
+Runners: scripts/test-solidworks-general.ts, scripts/test-solidworks-dice.ts, scripts/smoke-solidworks-chat-live.mjs, scripts/test-solidworks-boundaries.mjs and scripts/smoke-workflow-ui.mjs. Reports/screenshots/native files are ignored artifacts. STEP file creation was verified; SOLIDWORKS geometric round-trip verification remains open.
+
+The 0.3.0 NSIS upgrade exited zero and refreshed the existing desktop/Start Menu shortcuts. Packaged Electron startup/security/theme tests and native SOLIDWORKS inspection/selection through the broker passed. Installed startup found the saved authenticated Codex provider and both ready CAD connections; project consent was unchanged. Broad upgrade/uninstall coverage remains open.
