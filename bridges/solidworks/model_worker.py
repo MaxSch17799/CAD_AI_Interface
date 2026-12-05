@@ -1,0 +1,405 @@
+"""Restricted native modelling worker. Private JSONL pipes; all COM on this STA.
+Uses the pinned MIT SolidWorks-MCP library; never exposes its arbitrary paths or
+full method table. Only parts owned by the requesting project can be changed.
+"""
+import argparse
+import contextlib
+import csv
+import datetime
+import json
+import hashlib
+import math
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import queue
+import uuid
+
+sys.path.insert(0, str(Path(__file__).parent / 'vendor'))
+import pythoncom
+from solidworks_mcp import binding
+from solidworks_mcp.session import SolidWorksSession
+from solidworks_mcp.constants import SW_TOGGLE_INPUT_DIM_VAL_ON_CREATE, SW_PREF_DEFAULT_TEMPLATE_PART
+
+OPERATIONS = ['list_documents', 'get_model_state', 'get_selection', 'build_part', 'modify_part',
+              'inspect_geometry', 'validate_model', 'save_native', 'export_step',
+              'create_checkpoint', 'restore_checkpoint']
+ACTIONS = {'box', 'cylinder', 'disc', 'profile', 'hole', 'pocket', 'fillet', 'chamfer', 'shell', 'dimension', 'linear_pattern'}
+
+def now(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+def processes():
+    text = subprocess.check_output(['tasklist.exe', '/FI', 'IMAGENAME eq SLDWORKS.exe', '/FO', 'CSV', '/NH'],
+                                   creationflags=subprocess.CREATE_NO_WINDOW, text=True, encoding='utf-8', errors='replace', timeout=5)
+    return [int(row[1]) for row in csv.reader(text.splitlines()) if row and row[0].lower() == 'sldworks.exe']
+
+class Fault(Exception):
+    def __init__(self, code, message, data=None, checkpoint=None):
+        super().__init__(message)
+        self.code, self.data, self.checkpoint = code, data, checkpoint
+
+def require(condition, code, message):
+    if not condition: raise Fault(code, message)
+
+def identity(model): return model._oleobj_.QueryInterface(pythoncom.IID_IUnknown)
+
+def numeric(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and abs(value) <= 10000
+
+def validate_steps(steps):
+    require(isinstance(steps, list) and 1 <= len(steps) <= 100, 'INVALID_PLAN', 'Use between 1 and 100 feature steps.')
+    # Main-process Zod schemas enforce exact per-action fields. Repeat critical boundaries here.
+    allowed = {
+      'box': {'action','name','width','height','depth'}, 'cylinder': {'action','name','diameter','height'},
+      'disc': {'action','name','diameter','thickness'}, 'profile': {'action','name','points','depth','cornerRadius'},
+      'hole': {'action','name','diameter','face','center','depth'}, 'pocket': {'action','name','points','face','depth','cornerRadius'},
+      'fillet': {'action','name','radius','edges'}, 'chamfer': {'action','name','distance','edges'},
+      'shell': {'action','thickness','openFace'}, 'dimension': {'action','dimension','value'},
+      'linear_pattern': {'action','count','spacing','direction','feature'},
+    }
+    names = set()
+    for step in steps:
+        require(isinstance(step, dict) and step.get('action') in ACTIONS, 'INVALID_PLAN', 'Unknown feature action.')
+        require(set(step) <= allowed[step['action']], 'INVALID_PLAN', 'Unknown feature parameter.')
+        for key, value in step.items():
+            if key == 'name':
+                require(isinstance(value, str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9 _-]{0,79}',value), 'INVALID_PLAN', 'Use a simple native feature name.')
+                require(value not in names, 'INVALID_PLAN', 'Native feature names must be unique.')
+                names.add(value)
+            elif isinstance(value, (int, float)):
+                require(numeric(value) and value > 0, 'INVALID_PLAN', 'Feature dimensions must be finite and positive.')
+            elif key in ('points', 'center'):
+                rows = [value] if key == 'center' else value
+                require(isinstance(rows, list) and len(rows) <= 256, 'INVALID_PLAN', 'Invalid point list.')
+                require(all(isinstance(row, list) and len(row) in (2,3) and all(numeric(v) for v in row) for row in rows), 'INVALID_PLAN', 'Invalid point coordinates.')
+            else: require(isinstance(value, str) and len(value) <= 512, 'INVALID_PLAN', 'Invalid feature parameter.')
+
+class BoundSession(SolidWorksSession):
+    def _configure_for_automation(self): pass  # preferences are changed only temporarily around an approved plan
+    def _reattach_if_gone(self):
+        if self._sw is not None: self._sw.GetProcessID()  # never silently reconnect a running task
+    def new_part(self):
+        sw=self._ensure()
+        template=sw.GetUserPreferenceStringValue(SW_PREF_DEFAULT_TEMPLATE_PART)
+        require(template and Path(template).is_file(), 'TEMPLATE_REQUIRED','Configure a default SOLIDWORKS part template, then retry.')
+        model=binding.wrap(sw.NewDocument(template,0,0,0),self._mod.IModelDoc2)
+        require(model is not None,'CREATE_FAILED','The configured template could not create a native part.')
+        self._model=model
+        return dict(ok=True,title=model.GetTitle())
+
+class Driver:
+    def __init__(self, workspace):
+        pids = processes()
+        require(len(pids) == 1, 'NOT_READY', 'Start exactly one licensed SOLIDWORKS instance, then check connections.')
+        self.session = BoundSession()
+        self.session.connect()
+        self.pid = int(self.session._sw.GetProcessID())
+        require(self.pid == pids[0], 'AMBIGUOUS_SESSION', 'COM object belongs to a different process.')
+        self.id = 'solidworks:' + str(self.pid) + ':' + uuid.uuid4().hex
+        self.documents = {}  # random lifetime handles -> retained COM references; never filenames
+        self.owned = set()
+        self.owners = {}
+        self.checkpoints = {}
+        self.workspace = Path(workspace).resolve()
+        self.workspace.mkdir(parents=True, exist_ok=True)
+
+    def refresh(self):
+        require(processes() == [self.pid] and int(self.session._sw.GetProcessID()) == self.pid,
+                'SESSION_CHANGED', 'SOLIDWORKS process changed or multiple instances are running. Check connections.')
+        current = self.session._open_documents()
+        output, present = [], set()
+        for model in current:
+            match = next((key for key, known in self.documents.items() if identity(known) == identity(model)), None)
+            if match is None:
+                match = 'swdoc:' + uuid.uuid4().hex
+                self.documents[match] = model
+            present.add(match)
+            path=model.GetPathName()
+            owner=self.owners.get(match) or self.saved_owner(path)
+            if owner:
+                self.owners[match]=owner
+                self.owned.add(match)
+            output.append(dict(id=match, name=model.GetTitle(), path=path, modified=bool(model.GetSaveFlag()), writable=bool(owner), projectId=owner))
+        self.documents = {key: model for key, model in self.documents.items() if key in present}
+        self.owned.intersection_update(present)
+        self.owners={key:owner for key,owner in self.owners.items() if key in present}
+        return output
+
+    def saved_owner(self, filename):
+        if not filename: return None
+        try:
+            path=Path(filename).resolve()
+            relative=path.relative_to(self.workspace)
+            if len(relative.parts)!=3 or relative.parts[1]!='exports': return None
+            manifest=self.workspace / relative.parts[0] / 'native-models.json'
+            entries=json.loads(manifest.read_text(encoding='utf-8'))
+            entry=entries.get(str(path).casefold()) if isinstance(entries,dict) else None
+            return relative.parts[0] if isinstance(entry,dict) and entry.get('kind')=='cad-copilot-native-part-v1' else None
+        except (ValueError,OSError,json.JSONDecodeError): return None
+
+    def remember_file(self, project_id, path):
+        manifest=self.workspace / project_id / 'native-models.json'
+        try: entries=json.loads(manifest.read_text(encoding='utf-8'))
+        except FileNotFoundError: entries={}
+        entries[str(Path(path).resolve()).casefold()]=dict(createdAt=now(),kind='cad-copilot-native-part-v1')
+        temporary=manifest.with_suffix('.tmp')
+        temporary.write_text(json.dumps(entries,indent=2),encoding='utf-8')
+        temporary.replace(manifest)
+
+    def probe(self):
+        return dict(id=self.id, program='solidworks', label='SOLIDWORKS', installed=True, running=True,
+                    connected=True, ready=True, version=self.session._revision(), capabilities=OPERATIONS,
+                    documents=self.refresh(), detail='Create native parts with reviewed feature plans. Existing external documents can be inspected; feature edits are limited to project-owned parts.')
+
+    def register(self, model, project_id):
+        self.refresh()
+        key = next(key for key, native in self.documents.items() if identity(native) == identity(model))
+        self.owned.add(key)
+        self.owners[key]=project_id
+        return key
+
+    def folder(self, project_id):
+        require(project_id == 'local' or re.fullmatch(r'[0-9a-fA-F-]{36}', project_id), 'INVALID_PROJECT', 'Invalid project identifier.')
+        root = self.workspace / project_id / 'exports'
+        root.mkdir(parents=True, exist_ok=True)
+        require(root.resolve()==root, 'INVALID_PATH', 'Project output directories cannot redirect outside their configured location.')
+        return root
+
+    def path(self, folder, filename, extensions):
+        require(isinstance(filename,str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\.(?:' + extensions + ')', filename, re.I),
+                'INVALID_PATH', 'Use a simple output filename without directories.')
+        target = folder / filename
+        require(not target.exists() and not target.is_symlink(), 'OUTPUT_EXISTS', 'Output exists; choose a new filename.')
+        return target
+
+    def checkpoint(self, document_id, folder):
+        model = self.documents[document_id]
+        checkpoints = folder / '.checkpoints'
+        checkpoints.mkdir(exist_ok=True)
+        require(checkpoints.resolve()==checkpoints, 'INVALID_PATH', 'Checkpoint directory cannot redirect to another location.')
+        destination = checkpoints / (uuid.uuid4().hex + '.sldprt')
+        # swSaveAsOptions_Silent | swSaveAsOptions_Copy: keep native document identity/path.
+        original = model.GetPathName()
+        model.SaveAs3(str(destination), 0, 3)
+        require(destination.is_file() and destination.stat().st_size > 0, 'CHECKPOINT_FAILED', 'Native checkpoint was not saved; plan was not started.')
+        require(model.GetPathName() == original, 'CHECKPOINT_FAILED', 'Native copy unexpectedly changed the source path; inspect before continuing.')
+        key = 'checkpoint:' + uuid.uuid4().hex
+        self.checkpoints[key] = dict(documentId=document_id, path=str(destination), createdAt=now())
+        return key
+
+    def details(self, document_id):
+        model = self.documents[document_id]
+        self.session._model = model
+        tree = self.session.list_features()
+        features = [dict(id='feature:'+str(i), **row) for i,row in enumerate(tree['features'])]
+        part = int(model.GetType()) == 1
+        bodies, props = [], None
+        if part:
+            props = self.session.get_mass_properties()['mass_properties']
+            native = binding.wrap(model, self.session._mod.IPartDoc).GetBodies2(0, False) or ()
+            for body in native:
+                body = binding.wrap(body, self.session._mod.IBody2)
+                mass = body.GetMassProperties(1.0)
+                bodies.append(dict(name=body.Name, volumeMm3=mass[3]*1e9, checkCode=int(body.Check2())))
+        errors = [f for f in features if f.get('error') and not f['error'].get('warning')]
+        checks = [dict(requirement='Native solid bodies', status='passed' if bodies else 'not_evaluated', measured=len(bodies), method='IPartDoc.GetBodies2, including hidden solid bodies'),
+                  dict(requirement='Solid body integrity', status=('passed' if all(b['checkCode']==0 for b in bodies) else 'failed') if bodies else 'not_evaluated', method='IBody2.Check2; zero means no body check errors'),
+                  dict(requirement='Native feature errors', status='failed' if errors else 'passed', measured=len(errors), expected=0, method='IFeature.GetErrorCode2 (warnings retained separately)'),
+                  dict(requirement='Fully defined sketches', status='warning' if tree['under_defined_sketches'] else 'passed', measured=len(tree['under_defined_sketches']), expected=0, method='Native sketch constraint status'),
+                  dict(requirement='Design intent and functional suitability', status='not_evaluated', method='Geometry checks do not establish all requested features, dice balance, manufacturing suitability or strength.')]
+        configuration = model.ConfigurationManager.ActiveConfiguration
+        return dict(documentId=document_id, documentName=model.GetTitle(), name=model.GetTitle(), path=model.GetPathName(),
+                    modified=bool(model.GetSaveFlag()), writable=document_id in self.owned, projectId=self.owners.get(document_id), features=features, solidBodies=bodies,
+                    configuration=configuration.Name if configuration else None, units='mm / mm^3',
+                    massProperties=props, readAt=now(), underDefinedSketches=tree['under_defined_sketches'],
+                    validation=dict(passed=bool(bodies) and not errors and all(b['checkCode']==0 for b in bodies), checks=checks))
+
+    def step(self, step):
+        s, action = self.session, step['action']
+        name = step.get('name')
+        if action == 'box': return s.add_box(step['width'], step['height'], step['depth'], name)
+        if action == 'cylinder': return s.add_cylinder(step['diameter'], step['height'], name)
+        if action == 'disc': return s.add_disc(step['diameter'], step['thickness'], name)
+        if action == 'profile': return s.add_extruded_profile(step['points'],step['depth'],name,step.get('cornerRadius'))
+        if action == 'hole': return s.add_hole_on_face(step['diameter'],step['face'],*step['center'],step.get('depth'),name)
+        if action == 'pocket': return s.cut_profile_on_face(step['points'],step['face'],step.get('depth'),name,step.get('cornerRadius'))
+        if action == 'fillet': return s.add_fillet(step['radius'],step['edges'],name)
+        if action == 'chamfer': return s.add_chamfer(step['distance'],step['edges'],name)
+        if action == 'shell': return s.add_shell(step['thickness'],step['openFace'])
+        if action == 'dimension': return s.set_dimension(step['dimension'],step['value'])
+        if action == 'linear_pattern': return s.add_linear_pattern(step['count'],step['spacing'],step['direction'],step['feature'])
+        raise Fault('NOT_SUPPORTED','Feature action is not supported.')
+
+    def execute(self, request, cancelled=None):
+        require(not (cancelled and cancelled()), 'CANCELLED', 'Cancelled before the native plan started.')
+        operation, args, bound = request['operation'], request['arguments'], request['binding']
+        require(operation in OPERATIONS, 'NOT_SUPPORTED', 'Operation is not supported.')
+        require(bound['sessionId'] == self.id, 'SESSION_CHANGED', 'Connection changed. Select the CAD application again.')
+        documents = self.refresh()
+        document_id = bound['documentId']
+        project_id=request.get('projectId','local')
+        folder = self.folder(project_id)
+        if operation == 'list_documents': return dict(ok=True,data=dict(documents=documents))
+        if operation == 'build_part':
+            require(document_id == '__new__', 'NEW_PART_REQUIRED', 'Choose Create a new part before building.')
+            require(set(args) == {'name','steps'} and re.fullmatch(r'[A-Za-z][A-Za-z0-9 _-]{0,79}',args['name']), 'INVALID_PLAN','Invalid part name or plan.')
+            validate_steps(args['steps'])
+            # Refuse the NewPart fallback that could show a template dialog.
+            template = self.session._sw.GetUserPreferenceStringValue(SW_PREF_DEFAULT_TEMPLATE_PART)
+            require(template and Path(template).is_file(), 'TEMPLATE_REQUIRED','Configure a default SOLIDWORKS part template, then retry.')
+            self.session.new_part()
+            self.session._model.SetTitle2(args['name'] + ' ' + uuid.uuid4().hex[:6])
+            document_id = self.register(self.session._model,project_id)
+        else:
+            require(document_id in self.documents, 'DOCUMENT_CLOSED', 'The selected native document is no longer open.')
+            self.session._model = self.documents[document_id]
+        if operation in ('build_part','modify_part'):
+            require(self.owners.get(document_id)==project_id, 'READ_ONLY_DOCUMENT','This project can modify native parts it created. Choose Create a new part, or work in the project that owns this model. External documents are available for inspection.')
+            validate_steps(args['steps'])
+            checkpoint = self.checkpoint(document_id, folder)
+            completed = []
+            old = self.session._sw.GetUserPreferenceToggle(SW_TOGGLE_INPUT_DIM_VAL_ON_CREATE)
+            try:
+                self.session._sw.SetUserPreferenceToggle(SW_TOGGLE_INPUT_DIM_VAL_ON_CREATE, False)
+                for index, step in enumerate(args['steps']):
+                    require(not (cancelled and cancelled()), 'CANCELLED', 'Stopped between native features. The partial part and recovery checkpoint are retained.')
+                    sys.__stdout__.write(json.dumps(dict(progress='Creating '+step.get('name',step['action'])+' ('+str(index+1)+'/'+str(len(args['steps']))+')'))+'\n')
+                    sys.__stdout__.flush()
+                    self.refresh()
+                    require(document_id in self.documents, 'DOCUMENT_CLOSED', 'The part was closed during the plan.')
+                    self.session._model = self.documents[document_id]
+                    result = self.session.run_guarded(self.step, step)
+                    require(result.get('ok') is True, 'FEATURE_FAILED','Native feature failed.')
+                    completed.append(dict(index=index, action=step['action'], result=result))
+                self.session.run_guarded(self.session.rebuild)
+                details = self.details(document_id)
+                require(details['validation']['passed'], 'VALIDATION_FAILED','Native checks failed; inspect the partial part and checkpoint.')
+                if operation == 'build_part':
+                    filename = re.sub(r'[^A-Za-z0-9_-]','-',args['name']) + '-' + uuid.uuid4().hex[:8] + '.sldprt'
+                    target = self.path(folder, filename, 'sldprt')
+                    self.session.save_part(str(target))
+                    require(Path(self.documents[document_id].GetPathName()).resolve()==target.resolve(), 'SAVE_FAILED','The native part did not adopt its saved path.')
+                    self.remember_file(project_id,target)
+                    details = self.details(document_id)
+                self.session._sw.ActivateDoc3(self.documents[document_id].GetTitle(), False, 2, 0)
+                self.documents[document_id].ViewZoomtofit2()
+                return dict(ok=True, checkpointId=checkpoint, data=dict(**details, completedSteps=completed))
+            except Exception as exc:
+                raise Fault('CANCELLED' if isinstance(exc,Fault) and exc.code=='CANCELLED' else 'PLAN_STOPPED',str(exc),dict(documentId=document_id, documentName=self.documents[document_id].GetTitle() if document_id in self.documents else '', completedSteps=completed, failedStep=len(completed), originalPreserved=True),checkpoint) from exc
+            finally:
+                self.session._sw.SetUserPreferenceToggle(SW_TOGGLE_INPUT_DIM_VAL_ON_CREATE, old)
+        if operation in ('get_model_state','validate_model'): return dict(ok=True,data=self.details(document_id))
+        if operation == 'get_selection':
+            model = self.documents[document_id]
+            manager = binding.wrap(model.SelectionManager,self.session._mod.ISelectionMgr)
+            selected=[]
+            for i in range(1, manager.GetSelectedObjectCount2(-1)+1):
+                selected.append(dict(index=i,type=manager.GetSelectedObjectType3(i,-1),mark=manager.GetSelectedObjectMark(i)))
+            return dict(ok=True,data=dict(documentId=document_id,selection=selected))
+        if operation == 'inspect_geometry':
+            kind = args['kind']
+            if kind == 'faces': value=self.session.list_faces()
+            elif kind == 'edges': value=self.session.list_edges(feature=args.get('feature'))
+            elif kind == 'dimensions': value=self.session.list_dimensions()
+            elif kind == 'mass': value=self.session.get_mass_properties()
+            else: raise Fault('INVALID_ARGUMENTS','Unsupported geometry query.')
+            return dict(ok=True,data=dict(documentId=document_id,**value))
+        if operation == 'create_checkpoint':
+            require(int(self.documents[document_id].GetType()) == 1, 'NOT_SUPPORTED','Only part checkpoints are supported.')
+            checkpoint=self.checkpoint(document_id,folder)
+            return dict(ok=True,checkpointId=checkpoint,data=dict(documentId=document_id,checkpointId=checkpoint))
+        if operation == 'restore_checkpoint':
+            snapshot=self.checkpoints.get(args.get('checkpointId'))
+            require(snapshot and snapshot['documentId']==document_id, 'CHECKPOINT_NOT_FOUND','This checkpoint does not belong to the selected document in this connection.')
+            target=folder / ('restored-'+uuid.uuid4().hex+'.sldprt')
+            with open(snapshot['path'],'rb') as source, target.open('xb') as destination: shutil.copyfileobj(source,destination)
+            self.session.open_part(str(target))
+            restored=self.register(self.session._model,project_id)
+            self.remember_file(project_id,target)
+            return dict(ok=True,data=dict(**self.details(restored),previousDocumentId=document_id,originalDocumentStillOpen=True))
+        if operation in ('save_native','export_step'):
+            require(int(self.documents[document_id].GetType()) == 1, 'NOT_SUPPORTED','Only part exports are supported.')
+            target=self.path(folder,args['filename'],'sldprt' if operation=='save_native' else 'step|stp')
+            # Exclusive reservation prevents racing an existing output. Native SaveAs writes the reserved file.
+            with target.open('xb'): pass
+            try:
+                if operation=='save_native': self.documents[document_id].SaveAs3(str(target),0,3)
+                else: self.session.export(str(target),'step')
+                require(target.is_file() and target.stat().st_size>0,'EXPORT_FAILED','Native output was not written.')
+                if operation=='save_native': self.remember_file(project_id,target)
+            except Exception:
+                if target.exists() and target.stat().st_size==0: target.unlink()
+                raise
+            return dict(ok=True,data=dict(documentId=document_id,documentName=self.documents[document_id].GetTitle(),path=str(target),bytes=target.stat().st_size,
+                verification='Native copy created.' if operation=='save_native' else 'STEP file created; geometric round-trip has not been evaluated.'))
+        raise Fault('NOT_SUPPORTED','Operation not supported.')
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--workspace',required=True)
+    options=parser.parse_args()
+    pythoncom.CoInitialize()
+    driver=None
+    completed={}
+    highest_execute_id=0
+    incoming=queue.Queue(maxsize=32)
+    cancellations=set()
+    def reader():
+        try:
+            for line in sys.stdin:
+                try:
+                    message=json.loads(line) if len(line)<=1048576 else None
+                    if isinstance(message,dict) and message.get('method')=='cancel':
+                        if len(cancellations)<1000: cancellations.add(str(message.get('taskId','')))
+                        continue
+                except Exception: pass
+                incoming.put(line)
+        finally: incoming.put(None)
+    threading.Thread(target=reader,name='stdio-input',daemon=True).start()
+    while True:
+        line=incoming.get()
+        if line is None: break
+        call_id=None
+        try:
+            require(len(line)<=1048576,'INVALID_REQUEST','Request exceeds 1 MB.')
+            message=json.loads(line)
+            call_id=message['id']
+            with contextlib.redirect_stdout(sys.stderr):
+                if message['method']=='probe':
+                    try:
+                        if driver is None: driver=Driver(options.workspace)
+                        value=driver.probe()
+                    except Exception as exc:
+                        driver=None
+                        value=dict(id='solidworks:unavailable',program='solidworks',label='SOLIDWORKS',installed=True,running=bool(processes()),connected=False,ready=False,capabilities=[],documents=[],detail=str(exc))
+                elif message['method']=='execute':
+                    require(driver is not None,'NOT_READY','Check connections first.')
+                    require(isinstance(call_id,int) and not isinstance(call_id,bool),'INVALID_REQUEST','Request IDs must be integers.')
+                    fingerprint=hashlib.sha256(json.dumps(message['request'],sort_keys=True).encode()).hexdigest()
+                    if call_id in completed:
+                        require(completed[call_id][0]==fingerprint,'INVALID_REQUEST','A request ID cannot be reused with different arguments.')
+                        value=completed[call_id][1]
+                        response=dict(id=call_id,result=value)
+                        sys.__stdout__.write(json.dumps(response,allow_nan=False)+'\n')
+                        sys.__stdout__.flush()
+                        continue
+                    require(call_id>highest_execute_id,'REQUEST_EXPIRED','This old request cannot be replayed. Inspect the current model.')
+                    highest_execute_id=call_id
+                    task_id=str(message['request'].get('taskId',''))
+                    try: value=driver.execute(message['request'],lambda:task_id in cancellations)
+                    except Fault as exc: value=dict(ok=False,error=dict(code=exc.code,message=str(exc)),data=exc.data,checkpointId=exc.checkpoint)
+                    except Exception as exc: value=dict(ok=False,error=dict(code='NATIVE_FAILED',message=str(exc)))
+                    finally: cancellations.discard(task_id)
+                    completed[call_id]=(fingerprint,value)
+                    if len(completed)>128: del completed[next(iter(completed))]
+                else: raise Fault('INVALID_REQUEST','Unknown worker method.')
+            response=dict(id=call_id,result=value)
+        except Exception as exc: response=dict(id=call_id,error=str(exc))
+        sys.stdout.write(json.dumps(response,allow_nan=False)+'\n')
+        sys.stdout.flush()
+
+if __name__=='__main__': main()

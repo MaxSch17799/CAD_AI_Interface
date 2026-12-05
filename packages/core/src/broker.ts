@@ -27,6 +27,7 @@ export class ToolBroker {
     taskId: string,
     mode: PermissionMode,
     signal: AbortSignal,
+    projectId?: string,
   ): Promise<ToolResult> {
     binding = { ...binding };
     const fail = (code: string, message: string): ToolResult => ({
@@ -58,7 +59,9 @@ export class ToolBroker {
       );
     if (
       binding.documentId === "__new__" &&
-      !["list_documents", "create_mounting_plate"].includes(operation)
+      !["list_documents", "create_mounting_plate", "build_part"].includes(
+        operation,
+      )
     )
       return fail("DOCUMENT_REQUIRED", "Select an existing document first.");
     if (
@@ -102,9 +105,10 @@ export class ToolBroker {
         arguments: parsed.data as Record<string, unknown>,
         binding: { ...binding },
         taskId,
+        ...(adapter.id === "solidworks" && projectId ? { projectId } : {}),
       };
       // Do not abort transport after native execution starts: wait for its outcome, then stop subsequent calls.
-      const result = await adapter.execute(request);
+      const result = await adapter.execute(request, signal);
       if (result.error?.code === "OUTCOME_UNKNOWN")
         this.uncertain.add(session.id);
       this.options.log({

@@ -1,0 +1,5 @@
+MIT source from hjbaard/SolidWorks-MCP version 0.21.0
+Commit 8fc4ecca9a774e1cdd40638689b2e13ab8db0770 (retrieved 2026-12-05).
+The unmodified library is vendored; only selected session methods are exposed by model_worker.py.
+The upstream MCP server, arbitrary paths, close/delete/open/activation, assemblies and unrestricted methods are not exposed.
+See SolidWorks-MCP.LICENSE for copyright and MIT terms.

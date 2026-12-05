@@ -119,10 +119,22 @@ async function start() {
     return launchCad(z.enum(["freecad", "solidworks"]).parse(program));
   });
   handle("project:create", (name) =>
-    controller.createProject(z.string().max(120).parse(name)),
+    controller.createProject(z.string().trim().min(1).max(120).parse(name)),
   );
   handle("project:select", (id) =>
     controller.selectProject(z.string().uuid().parse(id)),
+  );
+  handle("project:rename", (id, name) =>
+    controller.renameProject(
+      z.string().uuid().parse(id),
+      z.string().trim().min(1).max(120).parse(name),
+    ),
+  );
+  handle("project:archive", (id, archived) =>
+    controller.archiveProject(
+      z.string().uuid().parse(id),
+      z.boolean().parse(archived),
+    ),
   );
   handle("cad:bind", (binding) =>
     controller.bind(
@@ -163,7 +175,15 @@ async function start() {
   handle("cad:approve", (id, allow) =>
     controller.approve(z.string().uuid().parse(id), z.boolean().parse(allow)),
   );
-  handle("project:folder", () => shell.openPath(directory));
+  handle("project:folder", () => {
+    const folder = join(
+      directory,
+      "projects",
+      controller.snapshot().activeProjectId,
+    );
+    mkdirSync(folder, { recursive: true });
+    return shell.openPath(folder);
+  });
   handle("bridge:install", async () => {
     const selection = await dialog.showOpenDialog(window, {
       title: "Choose the FreeCAD user Mod directory",

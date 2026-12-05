@@ -1,5 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { dirname, join } from "node:path";
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { operationSchemas } from "../../core/src/tools";
 import type {
   CadAdapter,
   CadSession,
@@ -7,6 +10,19 @@ import type {
   ToolResult,
 } from "../../shared-types/src";
 
+const supported = new Set([
+  "list_documents",
+  "get_model_state",
+  "get_selection",
+  "build_part",
+  "modify_part",
+  "inspect_geometry",
+  "validate_model",
+  "save_native",
+  "export_step",
+  "create_checkpoint",
+  "restore_checkpoint",
+]);
 /** A single STA worker owns typed COM references and document lifetime IDs. */
 export class SolidworksAdapter implements CadAdapter {
   id = "solidworks" as const;
@@ -21,9 +37,19 @@ export class SolidworksAdapter implements CadAdapter {
       timer: ReturnType<typeof setTimeout>;
     }
   >();
+  private readonly runtimePython = join(
+    process.env.LOCALAPPDATA || "",
+    "CAD Copilot",
+    "runtimes",
+    "solidworks",
+    "Scripts",
+    "python.exe",
+  );
   constructor(
     private probePath: string,
     private spawnProcess: typeof spawn = spawn,
+    private workspace = join(tmpdir(), "cad-solidworks-output"),
+    private progress?: (message: string) => void,
   ) {}
   private stop(message: string) {
     const child = this.child;
@@ -38,18 +64,30 @@ export class SolidworksAdapter implements CadAdapter {
   }
   private worker() {
     if (this.child) return this.child;
+    const modelling = existsSync(this.runtimePython);
     const child = this.spawnProcess(
-      "powershell.exe",
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-STA",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        join(dirname(this.probePath), "worker.ps1"),
-      ],
-      { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] },
+      modelling ? this.runtimePython : "powershell.exe",
+      modelling
+        ? [
+            "-u",
+            join(dirname(this.probePath), "model_worker.py"),
+            "--workspace",
+            this.workspace,
+          ]
+        : [
+            "-NoProfile",
+            "-NonInteractive",
+            "-STA",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            join(dirname(this.probePath), "worker.ps1"),
+          ],
+      {
+        windowsHide: true,
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...process.env, PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1" },
+      },
     ) as ChildProcessWithoutNullStreams;
     this.child = child;
     child.stdout.setEncoding("utf8");
@@ -71,6 +109,10 @@ export class SolidworksAdapter implements CadAdapter {
         if (!line) continue;
         try {
           const response = JSON.parse(line);
+          if (typeof response.progress === "string") {
+            this.progress?.(response.progress.slice(0, 1000));
+            continue;
+          }
           const request = this.pending.get(response.id);
           if (!request) continue;
           clearTimeout(request.timer);
@@ -93,7 +135,7 @@ export class SolidworksAdapter implements CadAdapter {
     child.on("exit", () => {
       if (this.child === child)
         this.stop(
-          "SOLIDWORKS inspection worker exited. Check connections again.",
+          "SOLIDWORKS worker exited. Check connections again.",
         );
     });
     child.stdin.on("error", () => {
@@ -110,7 +152,16 @@ export class SolidworksAdapter implements CadAdapter {
           this.stop(
             "SOLIDWORKS API timed out. Dismiss any native modal dialog, then check connections.",
           ),
-        20_000,
+        ["build_part", "modify_part"].includes(request?.operation ?? "")
+          ? 900_000
+          : [
+                "export_step",
+                "save_native",
+                "create_checkpoint",
+                "restore_checkpoint",
+              ].includes(request?.operation ?? "")
+            ? 180_000
+            : 20_000,
       );
       this.pending.set(id, { resolve, reject, timer });
       worker.stdin.write(JSON.stringify({ id, method, request }) + "\n");
@@ -125,10 +176,7 @@ export class SolidworksAdapter implements CadAdapter {
         !session.id?.startsWith("solidworks:") ||
         !Array.isArray(session.documents) ||
         !Array.isArray(session.capabilities) ||
-        session.capabilities.some(
-          (c) =>
-            !["list_documents", "get_model_state", "get_selection"].includes(c),
-        )
+        session.capabilities.some((c) => !Object.hasOwn(operationSchemas, c))
       )
         throw new Error("SOLIDWORKS worker returned an invalid session.");
       return [session];
@@ -149,12 +197,11 @@ export class SolidworksAdapter implements CadAdapter {
       ];
     }
   }
-  async execute(request: ToolRequest): Promise<ToolResult> {
-    if (
-      !["list_documents", "get_model_state", "get_selection"].includes(
-        request.operation,
-      )
-    )
+  async execute(
+    request: ToolRequest,
+    signal?: AbortSignal,
+  ): Promise<ToolResult> {
+    if (!supported.has(request.operation))
       return {
         ok: false,
         error: {
@@ -163,16 +210,31 @@ export class SolidworksAdapter implements CadAdapter {
             "SOLIDWORKS modelling is not enabled. This connector supports native inspection.",
         },
       };
-    if (Object.keys(request.arguments).length)
+    const parsed = operationSchemas[request.operation].safeParse(
+      request.arguments,
+    );
+    if (!parsed.success)
       return {
         ok: false,
         error: {
           code: "INVALID_ARGUMENTS",
-          message: "Inspection arguments must be empty.",
+          message: "CAD arguments do not match the permitted operation schema.",
         },
       };
+    const cancel = () => {
+      // Cooperative cancellation only. The transport remains open until the native result.
+      this.child?.stdin.write(
+        JSON.stringify({ method: "cancel", taskId: request.taskId }) + "\n",
+      );
+    };
     try {
-      const result = (await this.call("execute", request)) as ToolResult;
+      const pending = this.call("execute", {
+        ...request,
+        arguments: parsed.data as Record<string, unknown>,
+      });
+      signal?.addEventListener("abort", cancel, { once: true });
+      if (signal?.aborted) cancel();
+      const result = (await pending) as ToolResult;
       if (typeof result?.ok !== "boolean")
         throw new Error("Invalid SOLIDWORKS inspection result.");
       return result;
@@ -180,10 +242,21 @@ export class SolidworksAdapter implements CadAdapter {
       return {
         ok: false,
         error: {
-          code: "INSPECTION_FAILED",
+          code: [
+            "build_part",
+            "modify_part",
+            "export_step",
+            "save_native",
+            "create_checkpoint",
+            "restore_checkpoint",
+          ].includes(request.operation)
+            ? "OUTCOME_UNKNOWN"
+            : "INSPECTION_FAILED",
           message: error instanceof Error ? error.message : String(error),
         },
       };
+    } finally {
+      signal?.removeEventListener("abort", cancel);
     }
   }
   async dispose() {

@@ -40,7 +40,7 @@ export class Controller {
     sessions: [],
     providers: [],
     platform: process.platform,
-    appVersion: "0.2.0",
+    appVersion: "0.3.0",
     python: "Not probed; FreeCAD uses its own embedded Python.",
     timestamp: "",
   };
@@ -69,14 +69,25 @@ export class Controller {
     this.projects = this.store.list();
     if (!this.projects.length)
       this.projects.push(this.newProject("Untitled engineering project"));
-    this.activeId = this.projects[0]!.id;
+    const active = this.projects.find((p) => !p.archivedAt);
+    if (active) this.activeId = active.id;
+    else {
+      const created = this.newProject("Untitled engineering project");
+      this.projects.push(created);
+      this.activeId = created.id;
+    }
     this.provider = new CodexProvider({ executable: this.config.codexPath });
     this.adapters = [
       new FreecadAdapter({
         url: this.config.freecadUrl,
         token: this.config.freecadToken,
       }),
-      new SolidworksAdapter(join(resources, "solidworks", "probe.ps1")),
+      new SolidworksAdapter(
+        join(resources, "solidworks", "probe.ps1"),
+        undefined,
+        join(directory, "projects"),
+        (message) => this.progress(message),
+      ),
     ];
     this.broker = new ToolBroker({
       adapters: this.adapters,
@@ -107,7 +118,14 @@ export class Controller {
     binding: CadBinding,
     project: Project,
   ) {
-    const data = result.data as { documentId?: string } | undefined;
+    const data = result.data as
+      | {
+          documentId?: string;
+          documentName?: string;
+          writable?: boolean;
+          projectId?: string;
+        }
+      | undefined;
     if (
       typeof data?.documentId === "string" &&
       data.documentId &&
@@ -119,7 +137,15 @@ export class Controller {
         (s) => s.id === binding.sessionId,
       );
       if (session && !session.documents.some((d) => d.id === data.documentId))
-        session.documents.push({ id: data.documentId, name: data.documentId });
+        session.documents.push({
+          id: data.documentId,
+          name: data.documentName ?? data.documentId,
+        });
+      const document = session?.documents.find((d) => d.id === data.documentId);
+      if (document && data.documentName) document.name = data.documentName;
+      if (document && data.writable !== undefined)
+        document.writable = data.writable;
+      if (document && data.projectId) document.projectId = data.projectId;
     }
   }
   private newProject(name: string): Project {
@@ -216,8 +242,44 @@ export class Controller {
     this.publish();
     return this.snapshot();
   }
+  renameProject(id: string, name: string) {
+    if (this.busy)
+      throw new Error("Wait for the current task before changing projects.");
+    const project = this.projects.find((p) => p.id === id);
+    if (!project) throw new Error("Project not found.");
+    name = name.trim();
+    if (!name || name.length > 120)
+      throw new Error("Use a project name between 1 and 120 characters.");
+    project.name = name;
+    this.store.save(project);
+    this.publish();
+    return this.snapshot();
+  }
+  archiveProject(id: string, archived: boolean) {
+    if (this.busy)
+      throw new Error("Wait for the current task before archiving projects.");
+    const project = this.projects.find((p) => p.id === id);
+    if (!project) throw new Error("Project not found.");
+    if (archived) project.archivedAt = new Date().toISOString();
+    else delete project.archivedAt;
+    this.store.save(project);
+    if (archived && this.activeId === id) {
+      const next = this.projects.find((p) => !p.archivedAt);
+      if (next) this.activeId = next.id;
+      else {
+        const created = this.newProject("Untitled engineering project");
+        this.projects.push(created);
+        this.activeId = created.id;
+      }
+    }
+    if (!archived) this.activeId = id;
+    this.publish();
+    return this.snapshot();
+  }
   bind(binding: CadBinding) {
     if (this.busy) throw new Error("Target is locked while a task is running.");
+    if (this.project().archivedAt)
+      throw new Error("Restore the project before selecting a CAD target.");
     const s = this.diagnostics.sessions.find((s) => s.id === binding.sessionId);
     if (
       !s?.ready ||
@@ -259,6 +321,18 @@ export class Controller {
   async send(prompt: string) {
     if (this.busy) throw new Error("A task is already running.");
     const p = this.project();
+    if (p.archivedAt)
+      throw new Error("Restore this project before continuing work.");
+    const target = this.diagnostics.sessions.find(
+      (s) => s.id === p.binding?.sessionId,
+    );
+    if (
+      target?.program === "freecad" &&
+      /\b(?:in|using|use|switch\s+to)\s+(?:solid\s?works)\b/i.test(prompt)
+    )
+      throw new Error(
+        "This request names SOLIDWORKS, but this project targets FreeCAD. Select SOLIDWORKS before sending; your request has not been run.",
+      );
     if (!p.cloudAllowed)
       throw new Error(
         "Enable cloud processing for this project before sending engineering context to Codex.",
@@ -301,6 +375,11 @@ export class Controller {
         requirements: p.requirements,
         decisions: p.decisions,
         binding,
+        targetApplication: session?.label ?? null,
+        targetDocument:
+          session?.documents.find((d) => d.id === binding?.documentId)?.name ??
+          "New part",
+        availableOperations: operations,
         units: "millimetres and degrees",
         recentOperations: p.operations.slice(-10),
         conversation: p.messages.slice(-12).filter((m) => m.id !== assistantId),
@@ -342,6 +421,7 @@ export class Controller {
             taskId,
             this.config.mode,
             this.abort!.signal,
+            p.id,
           );
           this.adoptResult(result, binding, p);
           return result;
@@ -367,6 +447,8 @@ export class Controller {
     if (this.busy) throw new Error("A task is already running.");
     const p = this.project();
     if (!p.binding) throw new Error("Select a CAD target first.");
+    if (p.archivedAt)
+      throw new Error("Restore this project before continuing work.");
     const binding = { ...p.binding };
     this.busy = true;
     this.taskProjectId = p.id;
@@ -380,6 +462,7 @@ export class Controller {
         randomUUID(),
         this.config.mode,
         this.abort.signal,
+        p.id,
       );
       this.adoptResult(result, binding, p);
       this.store.save(p);

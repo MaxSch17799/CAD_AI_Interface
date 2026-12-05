@@ -6,6 +6,9 @@ const api: DesktopApi = {
   launchCad: (program) => ipcRenderer.invoke("cad:launch", program),
   createProject: (name) => ipcRenderer.invoke("project:create", name),
   selectProject: (id) => ipcRenderer.invoke("project:select", id),
+  renameProject: (id, name) => ipcRenderer.invoke("project:rename", id, name),
+  archiveProject: (id, archived) =>
+    ipcRenderer.invoke("project:archive", id, archived),
   bind: (b) => ipcRenderer.invoke("cad:bind", b),
   settings: (s) => ipcRenderer.invoke("app:settings", s),
   send: (p) => ipcRenderer.invoke("agent:send", p),

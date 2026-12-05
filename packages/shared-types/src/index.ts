@@ -10,12 +10,19 @@ export type Operation =
   | "validate_plate"
   | "export_step"
   | "create_checkpoint"
-  | "restore_checkpoint";
+  | "restore_checkpoint"
+  | "build_part"
+  | "modify_part"
+  | "inspect_geometry"
+  | "validate_model"
+  | "save_native";
 export interface CadDocument {
   id: string;
   name: string;
   path?: string;
   modified?: boolean;
+  writable?: boolean;
+  projectId?: string;
 }
 export interface CadSession {
   id: string;
@@ -40,6 +47,7 @@ export interface ToolRequest {
   arguments: Record<string, unknown>;
   binding: CadBinding;
   taskId: string;
+  projectId?: string;
 }
 export interface ToolResult {
   ok: boolean;
@@ -139,6 +147,7 @@ export interface Message {
 export interface Project {
   id: string;
   name: string;
+  archivedAt?: string;
   createdAt: string;
   updatedAt: string;
   binding?: CadBinding;
@@ -203,6 +212,8 @@ export interface DesktopApi {
   launchCad(program: CadProgram): Promise<string>;
   createProject(name: string): Promise<AppSnapshot>;
   selectProject(id: string): Promise<AppSnapshot>;
+  renameProject(id: string, name: string): Promise<AppSnapshot>;
+  archiveProject(id: string, archived: boolean): Promise<AppSnapshot>;
   bind(binding: CadBinding): Promise<AppSnapshot>;
   settings(settings: Partial<AppSettings>): Promise<AppSnapshot>;
   send(prompt: string): Promise<void>;

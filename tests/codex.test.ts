@@ -67,6 +67,45 @@ const request = {
 };
 beforeEach(() => vi.clearAllMocks());
 describe("Codex protocol with a fake process", () => {
+  it("separates streamed message items and does not duplicate completion snapshots", async () => {
+    fakeServer((m, s) => {
+      if (m.method !== "turn/start") return;
+      s({ id: m.id, result: { turn: { id: "turn1" } } });
+      for (const [itemId, text] of [
+        ["progress", "Checking."],
+        ["final", "**Created** the part."],
+      ]) {
+        s({
+          method: "item/agentMessage/delta",
+          params: { threadId: "thread1", turnId: "turn1", itemId, delta: text },
+        });
+        s({
+          method: "item/completed",
+          params: {
+            threadId: "thread1",
+            turnId: "turn1",
+            item: { type: "agentMessage", id: itemId, text },
+          },
+        });
+      }
+      s({
+        method: "turn/completed",
+        params: {
+          threadId: "thread1",
+          turn: { id: "turn1", status: "completed" },
+        },
+      });
+    });
+    let text = "";
+    await new CodexProvider().run(
+      request,
+      (event) => {
+        if (event.type === "text") text += event.delta;
+      },
+      async () => ({ ok: true }),
+    );
+    expect(text).toBe("Checking.\n\n**Created** the part.");
+  });
   it("uses official handshake and sanitized discovery without starting a turn", async () => {
     const f = fakeServer((m, s) => {
       if (m.method === "model/list")

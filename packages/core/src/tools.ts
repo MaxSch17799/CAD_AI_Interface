@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  buildPartSchema,
+  modifyPartSchema,
+  inspectGeometrySchema,
+} from "./feature-plan";
 import type {
   AgentTool,
   Operation,
@@ -37,6 +42,15 @@ export const plateSchema = z
       });
   });
 export const operationSchemas = {
+  build_part: buildPartSchema,
+  modify_part: modifyPartSchema,
+  inspect_geometry: inspectGeometrySchema,
+  validate_model: z.object({}).strict(),
+  save_native: z
+    .object({
+      filename: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\.sldprt$/i),
+    })
+    .strict(),
   list_documents: z.object({}).strict(),
   get_model_state: z.object({}).strict(),
   get_selection: z.object({}).strict(),
@@ -56,6 +70,9 @@ export const operationSchemas = {
     .strict(),
 } satisfies Record<Operation, z.ZodType>;
 export const writeOperations = new Set<Operation>([
+  "build_part",
+  "modify_part",
+  "save_native",
   "create_mounting_plate",
   "set_plate_length",
   "export_step",
@@ -63,6 +80,16 @@ export const writeOperations = new Set<Operation>([
   "create_checkpoint",
 ]);
 const descriptions: Record<Operation, string> = {
+  build_part:
+    "Create a new editable SOLIDWORKS part from a complete, ordered native feature plan. Show the user the design intent and assumptions first. The whole plan gets one approval. New native part is checkpointed before features and saved automatically in this project's folder. Actions: box (origin to width/height on XY, extruded +Z), cylinder/disc, profile, blind/through hole on any face at a 3D center, pocket, fillet, chamfer, shell, dimension and linear_pattern. mm throughout. Fillet/chamfer edges: all, x/y/z, feature:Name, +z:outline, or comma-separated current edge indices. Name every feature uniquely. Dice pips can be blind circular recesses with small chamfers; do not claim spherical pips. Plan completes with native model checks. Stops on first failed feature, retaining its checkpoint and partial part.",
+  modify_part:
+    "Apply an ordered feature plan to the bound SOLIDWORKS part owned by this project. Creates a native copy checkpoint first. Same action schema as build_part. Inspect faces/edges/dimensions before referring to their indices. Changes remain unsaved until native Save or save_native creates a new revision. General editing of externally opened documents is currently blocked.",
+  inspect_geometry:
+    "Read bound SOLIDWORKS native faces, edges, dimensions or mass. Feature filter applies to edges. Use returned dimension names to edit source dimensions, and inspect current edges before explicit index selection.",
+  validate_model:
+    "Read native solid-body count, volume, feature errors and sketch constraint statuses. Reports only performed checks. Does not prove design intent, fair dice balance, manufacturing suitability or strength.",
+  save_native:
+    "Save a new native SLDPRT copy in this project's export folder without replacing an existing file. Filename only.",
   list_documents: "List documents in this CAD session.",
   get_model_state:
     "Inspect the bound document feature tree, actual BRep, parameters and rebuild state.",
