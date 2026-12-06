@@ -1,4 +1,4 @@
-import { _electron as electron } from "@playwright/test";
+import { _electron as electron, expect } from "@playwright/test";
 import electronPath from "electron";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -49,12 +49,9 @@ try {
     .locator(".project-list .project")
     .filter({ hasText: "Dice iteration A" })
     .click();
-  if (
-    !(await page
-      .getByRole("textbox", { name: "Engineering instruction" })
-      .isDisabled())
-  )
-    throw new Error("Archived project is editable.");
+  await expect(
+    page.getByRole("textbox", { name: "Engineering instruction" }),
+  ).toBeDisabled();
   await page.getByRole("button", { name: "Manage current project" }).click();
   await page
     .getByRole("button", { name: "Restore project", exact: true })

@@ -51,9 +51,9 @@ try {
       (error) => ({ error: String(error) }),
     );
   await page
-    .getByRole("button", { name: "Approve once", exact: true })
+    .getByRole("button", { name: "Approve plan", exact: true })
     .waitFor({ state: "visible", timeout: 10000 });
-  await page.getByRole("button", { name: "Approve once", exact: true }).click();
+  await page.getByRole("button", { name: "Approve plan", exact: true }).click();
   const outcome = await pending;
   if (!outcome.value?.ok) throw new Error(JSON.stringify(outcome));
   if (errors.length) throw new Error(errors.join("\n"));

@@ -7,6 +7,9 @@ import type {
   AppSettings,
   AppSnapshot,
   Approval,
+  ApprovalDecision,
+  CadPlan,
+  CadAdapter,
   CadBinding,
   Diagnostics,
   Operation,
@@ -14,7 +17,13 @@ import type {
   ToolResult,
 } from "../../../packages/shared-types/src";
 import { ToolBroker } from "../../../packages/core/src/broker";
-import { discoverTools } from "../../../packages/core/src/tools";
+import {
+  discoverTools,
+  operationSchemas,
+  parseProposal,
+  proposalTool,
+  writeOperations,
+} from "../../../packages/core/src/tools";
 import { ProjectStore } from "../../../packages/storage/src";
 import { FreecadAdapter } from "../../../packages/cad-adapters/src/freecad";
 import { SolidworksAdapter } from "../../../packages/cad-adapters/src/solidworks";
@@ -40,25 +49,28 @@ export class Controller {
     sessions: [],
     providers: [],
     platform: process.platform,
-    appVersion: "0.3.0",
+    appVersion: "0.4.0",
     python: "Not probed; FreeCAD uses its own embedded Python.",
     timestamp: "",
   };
   private provider: AiProvider;
-  private adapters;
+  private adapters: CadAdapter[];
   private broker: ToolBroker;
   private events: AppEvent[] = [];
   private busy = false;
+  private task?: AppSnapshot["task"];
+  private approvedPlan?: CadPlan;
   private abort?: AbortController;
   private pending = new Map<
     string,
-    { approval: Approval; resolve: (allow: boolean) => void }
+    { approval: Approval; resolve: (decision: ApprovalDecision) => void }
   >();
   constructor(
     private directory: string,
     resources: string,
     settings: Partial<AppSettings>,
     private emit: (event: AppEvent) => void,
+    dependencies: { provider?: AiProvider; adapters?: CadAdapter[] } = {},
   ) {
     this.store = new ProjectStore(directory);
     this.config = {
@@ -76,8 +88,10 @@ export class Controller {
       this.projects.push(created);
       this.activeId = created.id;
     }
-    this.provider = new CodexProvider({ executable: this.config.codexPath });
-    this.adapters = [
+    this.provider =
+      dependencies.provider ??
+      new CodexProvider({ executable: this.config.codexPath });
+    this.adapters = dependencies.adapters ?? [
       new FreecadAdapter({
         url: this.config.freecadUrl,
         token: this.config.freecadToken,
@@ -124,6 +138,9 @@ export class Controller {
           documentName?: string;
           writable?: boolean;
           projectId?: string;
+          path?: string;
+          modelId?: string;
+          assetId?: string;
         }
       | undefined;
     if (
@@ -146,6 +163,9 @@ export class Controller {
       if (document && data.writable !== undefined)
         document.writable = data.writable;
       if (document && data.projectId) document.projectId = data.projectId;
+      if (document && data.path) document.path = data.path;
+      if (document && data.modelId) document.modelId = data.modelId;
+      if (document && data.assetId) document.assetId = data.assetId;
     }
   }
   private newProject(name: string): Project {
@@ -179,6 +199,7 @@ export class Controller {
       busy: this.busy,
       events: this.events,
       approvals: [...this.pending.values()].map((v) => v.approval),
+      task: this.task,
     };
   }
   private publish() {
@@ -236,6 +257,8 @@ export class Controller {
     return this.snapshot();
   }
   selectProject(id: string) {
+    if (this.busy)
+      throw new Error("Wait for the current task before switching projects.");
     if (!this.projects.some((p) => p.id === id))
       throw new Error("Unknown project");
     this.activeId = id;
@@ -321,6 +344,21 @@ export class Controller {
   async send(prompt: string) {
     if (this.busy) throw new Error("A task is already running.");
     const p = this.project();
+    const pendingPlan = p.cadPlans?.find((plan) => plan.status === "pending");
+    if (
+      pendingPlan &&
+      /^(?:i\s+)?approv(?:e|ed)(?:\s+(?:it|the\s+plan))?[.!]?$/i.test(
+        prompt.trim(),
+      )
+    ) {
+      p.messages.push({
+        id: randomUUID(),
+        role: "user",
+        text: prompt,
+        createdAt: new Date().toISOString(),
+      });
+      return this.reviewPlan(pendingPlan.id, "approve");
+    }
     if (p.archivedAt)
       throw new Error("Restore this project before continuing work.");
     const target = this.diagnostics.sessions.find(
@@ -347,6 +385,11 @@ export class Controller {
       );
     this.busy = true;
     this.taskProjectId = p.id;
+    this.task = {
+      projectId: p.id,
+      startedAt: new Date().toISOString(),
+      stopping: false,
+    };
     this.abort = new AbortController();
     const taskId = randomUUID();
     const assistantId = randomUUID();
@@ -365,6 +408,7 @@ export class Controller {
       },
     );
     this.store.save(p);
+    this.progress("Codex is preparing your CAD request…");
     this.publish();
     try {
       const session = this.diagnostics.sessions.find(
@@ -381,10 +425,41 @@ export class Controller {
           "New part",
         availableOperations: operations,
         units: "millimetres and degrees",
-        recentOperations: p.operations.slice(-10),
+        recentOperations: p.operations.slice(-8).map((o) => ({
+          operation: o.operation,
+          ok: o.result.ok,
+          error: o.result.error,
+          checkpointId: o.result.checkpointId,
+          data:
+            o.result.data && typeof o.result.data === "object"
+              ? Object.fromEntries(
+                  Object.entries(
+                    o.result.data as Record<string, unknown>,
+                  ).filter(
+                    ([key]) =>
+                      ![
+                        "features",
+                        "completedSteps",
+                        "faces",
+                        "edges",
+                        "dimensions",
+                      ].includes(key),
+                  ),
+                )
+              : o.result.data,
+        })),
         conversation: p.messages.slice(-12).filter((m) => m.id !== assistantId),
         permissionMode: this.config.mode,
+        recentPlans: (p.cadPlans ?? [])
+          .slice(-3)
+          .map(({ result, ...plan }) => plan),
       });
+      const tools = discoverTools(operations);
+      if (this.config.mode === "plan" || this.config.mode === "advanced") {
+        const proposal = proposalTool(operations);
+        if (proposal) tools.unshift(proposal);
+      }
+      let proposalMade = false;
       await this.provider.run(
         {
           prompt,
@@ -393,8 +468,13 @@ export class Controller {
           effort: this.config.effort || undefined,
           threadId: p.threadId,
           context,
-          tools: discoverTools(operations),
+          tools,
           signal: this.abort.signal,
+          onStopping: () => {
+            this.abort?.abort();
+            if (this.task) this.task.stopping = true;
+            this.publish();
+          },
         },
         (event) => {
           if (event.type === "text") {
@@ -406,6 +486,15 @@ export class Controller {
           else if (event.type === "error") this.progress(event.message);
         },
         async (name, args) => {
+          if (proposalMade)
+            return {
+              ok: false,
+              error: {
+                code: "PLAN_PENDING",
+                message:
+                  "The concrete plan is waiting for the application's review buttons. End this turn; do not make further CAD calls.",
+              },
+            };
           if (!binding)
             return {
               ok: false,
@@ -414,6 +503,47 @@ export class Controller {
                 message: "No CAD document was bound when this task began.",
               },
             };
+          if (
+            name === "propose_cad_plan" ||
+            ((this.config.mode === "plan" || this.config.mode === "advanced") &&
+              writeOperations.has(name as Operation))
+          ) {
+            try {
+              const proposal =
+                name === "propose_cad_plan"
+                  ? args
+                  : {
+                      summary: `Review ${name.replaceAll("_", " ")} before making CAD changes.`,
+                      operation: name,
+                      arguments: args,
+                    };
+              const result = await this.proposePlan(
+                proposal,
+                binding,
+                p,
+                operations,
+                taskId,
+              );
+              proposalMade = result.ok;
+              if (proposalMade) {
+                const taskAbort = this.abort;
+                setTimeout(() => {
+                  if (this.busy && this.abort === taskAbort)
+                    void this.provider.cancel().catch(() => {});
+                }, 0);
+              }
+              return result;
+            } catch (error) {
+              return {
+                ok: false,
+                error: {
+                  code: "INVALID_PLAN",
+                  message:
+                    error instanceof Error ? error.message : String(error),
+                },
+              };
+            }
+          }
           const result = await this.broker.execute(
             name as Operation,
             args,
@@ -434,15 +564,147 @@ export class Controller {
       this.emit({ type: "error", message: text });
     } finally {
       this.busy = false;
+      this.task = undefined;
       this.taskProjectId = undefined;
       this.store.save(p);
       this.publish();
       this.notifyIdle();
     }
   }
+  private async proposePlan(
+    raw: unknown,
+    binding: CadBinding,
+    project: Project,
+    operations: Operation[],
+    taskId: string,
+  ): Promise<ToolResult> {
+    const proposal = parseProposal(raw, operations);
+    if (
+      ["build_part", "create_mounting_plate"].includes(proposal.operation) &&
+      binding.documentId !== "__new__"
+    )
+      throw new Error(
+        "Choose Create a new part before requesting a new-part plan. The selected existing document has not been changed.",
+      );
+    let expectedUpdateStamp: number | undefined;
+    if (
+      binding.sessionId.startsWith("solidworks:") &&
+      binding.documentId !== "__new__"
+    ) {
+      const state = await this.broker.execute(
+        "get_model_state",
+        {},
+        binding,
+        taskId,
+        "ask",
+        this.abort!.signal,
+        project.id,
+      );
+      if (!state.ok) return state;
+      const stamp = (state.data as { updateStamp?: number })?.updateStamp;
+      if (typeof stamp === "number") expectedUpdateStamp = stamp;
+    }
+    for (const old of project.cadPlans ?? [])
+      if (old.status === "pending") {
+        old.status = "declined";
+        old.feedback = "Superseded by a newer plan.";
+      }
+    const plan: CadPlan = {
+      id: randomUUID(),
+      ...structuredClone(proposal),
+      binding: { ...binding },
+      createdAt: new Date().toISOString(),
+      status: "pending",
+      expectedUpdateStamp,
+    };
+    project.cadPlans = [...(project.cadPlans ?? []), plan].slice(-30);
+    this.store.save(project);
+    this.progress(
+      "Plan ready for review. Choose Approve plan, Decline, or Request changes.",
+    );
+    this.publish();
+    return {
+      ok: true,
+      data: {
+        status: "awaiting_approval",
+        planId: plan.id,
+        summary: plan.summary,
+        message:
+          "The application has displayed the review buttons. No CAD changes have started. End this turn; approval will execute the stored plan directly.",
+      },
+    };
+  }
+  async reviewPlan(
+    id: string,
+    decision: "approve" | "decline" | "changes",
+    feedback?: string,
+  ) {
+    if (this.busy)
+      throw new Error(
+        "Wait for the current task to finish before reviewing this plan.",
+      );
+    const project = this.project();
+    if (project.archivedAt)
+      throw new Error("Restore this project before continuing work.");
+    const plan = project.cadPlans?.find((p) => p.id === id);
+    if (!plan || plan.status !== "pending")
+      throw new Error("This plan is no longer waiting for approval.");
+    if (decision === "changes" && !feedback?.trim())
+      throw new Error("Describe the changes before requesting a revised plan.");
+    if (
+      decision !== "decline" &&
+      JSON.stringify(project.binding) !== JSON.stringify(plan.binding)
+    )
+      throw new Error(
+        "The CAD target changed. Decline this plan and request a new plan for the selected target.",
+      );
+    if (decision !== "approve") {
+      plan.status = decision === "changes" ? "changes_requested" : "declined";
+      plan.feedback = feedback?.trim();
+      this.store.save(project);
+      this.publish();
+      if (decision === "changes")
+        await this.send(
+          `Revise this CAD plan before making changes: ${plan.summary}\nRequested changes: ${plan.feedback}\nPresent the replacement using propose_cad_plan; the previous plan is revoked.`,
+        );
+      else this.progress("Plan declined. No CAD changes were made.");
+      return;
+    }
+    // Single-use authorization is kept in main and consumed by the broker for these exact arguments.
+    plan.arguments = operationSchemas[plan.operation].parse(
+      plan.arguments,
+    ) as Record<string, unknown>;
+    plan.status = "executing";
+    this.store.save(project);
+    this.publish();
+    try {
+      const result = await this.runTool(
+        plan.operation,
+        structuredClone(plan.arguments),
+        plan,
+      );
+      plan.result = result;
+      plan.status = result.ok ? "completed" : "failed";
+      project.messages.push({
+        id: randomUUID(),
+        role: "assistant",
+        text: result.ok
+          ? `Approved plan completed: ${plan.summary}\n\nThe native CAD result and performed checks are available in Model details.`
+          : `Approved plan stopped: ${result.error?.message ?? "CAD operation failed."}\n\nInspect the native document before continuing.`,
+        createdAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      plan.status = "failed";
+      throw error;
+    } finally {
+      this.store.save(project);
+      this.publish();
+    }
+  }
   async runTool(
     operation: Operation,
     args: Record<string, unknown>,
+    approvedPlan?: CadPlan,
   ): Promise<ToolResult> {
     if (this.busy) throw new Error("A task is already running.");
     const p = this.project();
@@ -452,7 +714,16 @@ export class Controller {
     const binding = { ...p.binding };
     this.busy = true;
     this.taskProjectId = p.id;
+    this.task = {
+      projectId: p.id,
+      startedAt: new Date().toISOString(),
+      stopping: false,
+    };
+    this.approvedPlan = approvedPlan;
     this.abort = new AbortController();
+    this.progress(
+      `Preparing ${operation.replaceAll("_", " ")} for the selected CAD target…`,
+    );
     this.publish();
     try {
       const result = await this.broker.execute(
@@ -463,12 +734,15 @@ export class Controller {
         this.config.mode,
         this.abort.signal,
         p.id,
+        approvedPlan?.expectedUpdateStamp,
       );
       this.adoptResult(result, binding, p);
       this.store.save(p);
       return result;
     } finally {
       this.busy = false;
+      this.task = undefined;
+      this.approvedPlan = undefined;
       this.taskProjectId = undefined;
       this.publish();
       this.notifyIdle();
@@ -477,35 +751,50 @@ export class Controller {
   private requestApproval(
     approval: Approval,
     signal: AbortSignal,
-  ): Promise<boolean> {
+  ): Promise<ApprovalDecision> {
+    const plan = this.approvedPlan;
+    if (
+      plan &&
+      plan.operation === approval.operation &&
+      JSON.stringify(plan.binding) === JSON.stringify(approval.binding) &&
+      JSON.stringify(plan.arguments) === JSON.stringify(approval.arguments)
+    ) {
+      this.approvedPlan = undefined;
+      return Promise.resolve({ allow: true });
+    }
     return new Promise((resolve) => {
       let timer: ReturnType<typeof setTimeout>;
-      const finish = (allow: boolean) => {
+      const finish = (decision: ApprovalDecision) => {
         clearTimeout(timer);
         signal.removeEventListener("abort", cancel);
         this.pending.delete(approval.id);
         this.publish();
-        resolve(allow);
+        resolve(decision);
       };
-      const cancel = () => finish(false);
+      const cancel = () => finish({ allow: false });
       timer = setTimeout(cancel, 300000);
       this.pending.set(approval.id, { approval, resolve: finish });
+      this.progress(
+        `Waiting for your approval: ${approval.operation.replaceAll("_", " ")}.`,
+      );
       signal.addEventListener("abort", cancel, { once: true });
       if (signal.aborted) cancel();
       else this.publish();
     });
   }
-  approve(id: string, allow: boolean) {
+  approve(id: string, allow: boolean, feedback?: string) {
     const pending = this.pending.get(id);
     if (!pending) throw new Error("Approval expired or was already used.");
-    pending.resolve(allow);
+    pending.resolve({ allow, feedback: allow ? undefined : feedback });
   }
   async cancel() {
     this.abort?.abort();
+    if (this.task) this.task.stopping = true;
     this.progress(
       "Cancellation requested. Waiting for any started native CAD operation; model changes are not reverted.",
     );
-    for (const p of [...this.pending.values()]) p.resolve(false);
+    for (const p of [...this.pending.values()]) p.resolve({ allow: false });
+    this.publish();
     await this.provider.cancel();
   }
   async dispose() {
@@ -514,9 +803,7 @@ export class Controller {
       await new Promise<void>((resolve) => this.idleWaiters.push(resolve));
     await this.provider.dispose();
     await Promise.all(
-      this.adapters.map((adapter) =>
-        "dispose" in adapter ? adapter.dispose() : Promise.resolve(),
-      ),
+      this.adapters.map((adapter) => adapter.dispose?.() ?? Promise.resolve()),
     );
     this.store.close();
   }

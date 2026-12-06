@@ -172,8 +172,19 @@ async function start() {
       .parse(operation);
     return controller.runTool(op, args);
   });
-  handle("cad:approve", (id, allow) =>
-    controller.approve(z.string().uuid().parse(id), z.boolean().parse(allow)),
+  handle("cad:approve", (id, allow, feedback) =>
+    controller.approve(
+      z.string().uuid().parse(id),
+      z.boolean().parse(allow),
+      z.string().trim().min(1).max(5000).optional().parse(feedback),
+    ),
+  );
+  handle("cad:review-plan", (id, decision, feedback) =>
+    controller.reviewPlan(
+      z.string().uuid().parse(id),
+      z.enum(["approve", "decline", "changes"]).parse(decision),
+      z.string().trim().min(1).max(5000).optional().parse(feedback),
+    ),
   );
   handle("project:folder", () => {
     const folder = join(

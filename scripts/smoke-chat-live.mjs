@@ -41,19 +41,26 @@ try {
     sessionId: cad.id,
     documentId: "__new__",
   });
-  await page.locator(".privacy input").check();
+  await page.locator(".privacy input").click();
+  await page.waitForFunction(
+    () => document.querySelector(".privacy input")?.checked === true,
+  );
   const approvals = [];
   async function completeTurn() {
     const start = Date.now();
     for (;;) {
       const state = await page.evaluate(() => window.cadCopilot.snapshot());
-      if (state.approvals.length) {
-        const a = state.approvals[0];
+      const project = state.projects.find(
+        (p) => p.id === state.activeProjectId,
+      );
+      const a = project.cadPlans?.find((p) => p.status === "pending");
+      if (a && !state.busy) {
         approvals.push(a);
         console.log(`Approving synthetic benchmark: ${a.operation}`);
         await page
-          .getByRole("button", { name: "Approve once", exact: true })
+          .getByRole("button", { name: "Approve plan", exact: true })
           .click();
+        continue;
       }
       if (!state.busy && state.projects[0].messages.length) break;
       if (Date.now() - start > 240000)
@@ -62,6 +69,13 @@ try {
     }
   }
   await page.getByRole("button", { name: "Build the reference plate" }).click();
+  await page.getByRole("button", { name: "Send instruction" }).click();
+  await completeTurn();
+  await page
+    .getByRole("textbox", { name: "Engineering instruction" })
+    .fill(
+      "Export the selected validated plate as a new STEP file in this project. Propose the export using the review buttons.",
+    );
   await page.getByRole("button", { name: "Send instruction" }).click();
   await completeTurn();
   let state1 = await page.evaluate(() => window.cadCopilot.snapshot());

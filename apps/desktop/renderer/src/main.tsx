@@ -36,6 +36,7 @@ import type {
   Operation,
   ToolResult,
   ValidationCheck,
+  CadPlan,
 } from "../../../../packages/shared-types/src";
 import { ACCEPTANCE_PLATE } from "../../../../packages/shared-types/src";
 import "./styles.css";
@@ -163,6 +164,92 @@ function ToolOutput({ result }: { result: ToolResult }) {
 }
 const acceptance =
   "Create a native parametric mounting plate with dimensions of 100 mm × 80 mm × 5 mm. Use four Ø5.5 mm clearance holes positioned 10 mm from the adjacent edges. Add R5 fillets to the four outer vertical corners. Use a sensible, editable feature tree and constrained sketches. Verify all dimensions, confirm the model is a valid solid and export it as a STEP file.";
+function ReviewCard({
+  title,
+  summary,
+  arguments: args,
+  disabled,
+  onApprove,
+  onDecline,
+  onChanges,
+  stale,
+}: {
+  title: string;
+  summary: string;
+  arguments: Record<string, unknown>;
+  disabled?: boolean;
+  onApprove: () => void;
+  onDecline: () => void;
+  onChanges: (feedback: string) => void;
+  stale?: boolean;
+}) {
+  const [changing, setChanging] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  return (
+    <section className="approval" aria-label="CAD plan review">
+      <strong>
+        <ShieldCheck size={17} />
+        {title}
+      </strong>
+      <p>{summary}</p>
+      {stale && (
+        <p className="muted">
+          The selected CAD target changed. Decline this plan and request a
+          replacement.
+        </p>
+      )}
+      <p className="muted">
+        {Array.isArray(args.steps)
+          ? `${args.steps.length} native feature steps. `
+          : ""}
+        No changes start until you approve this exact operation.
+      </p>
+      <details>
+        <summary>Dimensions and operation details</summary>
+        <pre>{JSON.stringify(args, null, 2)}</pre>
+      </details>
+      {changing && (
+        <label className="plan-feedback">
+          Changes to this plan
+          <textarea
+            aria-label="Changes to this plan"
+            maxLength={5000}
+            value={feedback}
+            onChange={(e) => setFeedback(e.target.value)}
+            placeholder="Describe the changes before any modelling starts…"
+          />
+        </label>
+      )}
+      <div className="review-actions">
+        <button disabled={disabled} onClick={onDecline}>
+          Decline
+        </button>
+        {changing ? (
+          <button
+            disabled={disabled || stale || !feedback.trim()}
+            onClick={() => onChanges(feedback.trim())}
+          >
+            Submit changes
+          </button>
+        ) : (
+          <button
+            disabled={disabled || stale}
+            onClick={() => setChanging(true)}
+          >
+            Request changes
+          </button>
+        )}
+        <button
+          className="primary"
+          disabled={disabled || stale || changing}
+          onClick={onApprove}
+        >
+          Approve plan
+        </button>
+      </div>
+    </section>
+  );
+}
 function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot>();
   const [prompt, setPrompt] = useState("");
@@ -180,6 +267,27 @@ function App() {
     archived?: boolean;
   } | null>(null);
   const [projectName, setProjectName] = useState("");
+  const [clock, setClock] = useState(Date.now());
+  const [files, setFiles] = useState<
+    Array<{
+      id: string;
+      modelId: string;
+      filename: string;
+      kind: string;
+      label: string;
+      createdAt: string;
+      available: boolean;
+    }>
+  >([]);
+  const [checkpoints, setCheckpoints] = useState<
+    Array<{
+      id: string;
+      kind: string;
+      label: string;
+      createdAt: string;
+      available: boolean;
+    }>
+  >([]);
   const end = useRef<HTMLDivElement>(null);
   async function act<T>(fn: () => Promise<T>): Promise<T | undefined> {
     try {
@@ -225,11 +333,19 @@ function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = snapshot?.settings.theme ?? "dark";
   }, [snapshot?.settings.theme]);
+  useEffect(() => {
+    if (!snapshot?.busy) return;
+    setClock(Date.now());
+    const timer = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [snapshot?.busy]);
   const currentProject = snapshot?.projects.find(
     (p) => p.id === snapshot.activeProjectId,
   );
   useEffect(() => {
     setResult(undefined);
+    setFiles([]);
+    setCheckpoints([]);
   }, [
     currentProject?.id,
     currentProject?.binding?.sessionId,
@@ -302,6 +418,16 @@ function App() {
   );
   const model = provider?.models.find((m) => m.id === config.model);
   const latest = snapshot.events.filter((e) => e.type === "progress").at(-1);
+  const pendingPlans = (project.cadPlans ?? []).filter(
+    (plan) => plan.status === "pending",
+  );
+  const elapsed = snapshot.task
+    ? Math.max(
+        0,
+        Math.floor((clock - Date.parse(snapshot.task.startedAt)) / 1000),
+      )
+    : 0;
+  const elapsedText = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
   const update = (s: Partial<AppSettings>) =>
     act(async () => setSnapshot(await api.settings(s)));
   const refresh = async () => {
@@ -314,10 +440,29 @@ function App() {
     if (r) setResult(r);
   };
   const send = async () => {
-    if (!prompt.trim() || targetMismatch || project.archivedAt) return;
+    if (
+      !prompt.trim() ||
+      targetMismatch ||
+      project.archivedAt ||
+      snapshot.busy ||
+      !project.cloudAllowed ||
+      !provider?.authenticated
+    )
+      return;
     const text = prompt;
     setPrompt("");
     await act(() => api.send(text));
+  };
+  const refreshFiles = async () => {
+    const r = await act(() => api.runTool("list_project_parts", {}));
+    if (r?.ok) setFiles((r.data as { files: typeof files }).files);
+  };
+  const refreshCheckpoints = async () => {
+    const r = await act(() => api.runTool("list_checkpoints", {}));
+    if (r?.ok)
+      setCheckpoints(
+        (r.data as { checkpoints: typeof checkpoints }).checkpoints,
+      );
   };
   return (
     <div className={`app ${config.compact ? "compact" : ""}`}>
@@ -359,6 +504,7 @@ function App() {
                   <button
                     className={`project ${p.id === project.id ? "active" : ""}`}
                     key={p.id}
+                    disabled={snapshot.busy}
                     onClick={() =>
                       act(async () =>
                         setSnapshot(await api.selectProject(p.id)),
@@ -765,58 +911,86 @@ function App() {
               )}
               <div ref={end} />
             </div>
-            {snapshot.approvals.map((a) => (
-              <div className="approval" key={a.id}>
-                <strong>
-                  <ShieldCheck size={17} />{" "}
-                  {a.operation === "build_part"
-                    ? "Review new part plan"
-                    : a.operation === "modify_part"
-                      ? "Review part changes"
-                      : "Review CAD operation"}
-                </strong>
-                <p>
-                  {
-                    snapshot.diagnostics.sessions.find(
-                      (s) => s.id === a.binding.sessionId,
-                    )?.label
-                  }{" "}
-                  ·{" "}
-                  {a.binding.documentId === "__new__"
-                    ? "New native part"
-                    : (snapshot.diagnostics.sessions
-                        .find((s) => s.id === a.binding.sessionId)
-                        ?.documents.find((d) => d.id === a.binding.documentId)
-                        ?.name ?? a.binding.documentId)}
-                </p>
-                {Array.isArray(a.arguments.steps) && (
-                  <p>
-                    {String(a.arguments.name ?? "Feature plan")} ·{" "}
-                    {a.arguments.steps.length} native feature steps · checkpoint
-                    before changes
-                  </p>
-                )}
-                <details open={!Array.isArray(a.arguments.steps)}>
-                  <summary>Review all dimensions and feature steps</summary>
-                  <pre>{JSON.stringify(a.arguments, null, 2)}</pre>
-                </details>
+            {snapshot.busy && (
+              <div
+                className="working-live"
+                role="status"
+                aria-label="Task activity"
+              >
+                <span className="working-orb" aria-hidden="true" />
                 <div>
-                  <button onClick={() => act(() => api.approve(a.id, false))}>
-                    Decline
-                  </button>
+                  <strong>
+                    {snapshot.task?.stopping
+                      ? "Stopping safely"
+                      : snapshot.approvals.length
+                        ? "Waiting for your review"
+                        : checking
+                          ? "Checking connections"
+                          : "Working"}
+                  </strong>
+                  <span>
+                    {latest?.type === "progress"
+                      ? latest.message
+                      : "Preparing the CAD request…"}
+                  </span>
+                </div>
+                <time aria-label="Task elapsed time">{elapsedText}</time>
+              </div>
+            )}
+            {pendingPlans.map((plan) => (
+              <ReviewCard
+                key={plan.id}
+                title="Review CAD plan"
+                summary={plan.summary}
+                arguments={plan.arguments}
+                stale={
+                  JSON.stringify(plan.binding) !==
+                  JSON.stringify(project.binding)
+                }
+                disabled={snapshot.busy || Boolean(project.archivedAt)}
+                onApprove={() => act(() => api.reviewPlan(plan.id, "approve"))}
+                onDecline={() => act(() => api.reviewPlan(plan.id, "decline"))}
+                onChanges={(feedback) =>
+                  act(() => api.reviewPlan(plan.id, "changes", feedback))
+                }
+              />
+            ))}
+            {snapshot.approvals.map((a) => (
+              <ReviewCard
+                key={a.id}
+                title="Review CAD operation"
+                summary={a.operation.replaceAll("_", " ")}
+                arguments={a.arguments}
+                onApprove={() => act(() => api.approve(a.id, true))}
+                onDecline={() => act(() => api.approve(a.id, false))}
+                onChanges={(feedback) =>
+                  act(() => api.approve(a.id, false, feedback))
+                }
+              />
+            ))}
+            {!snapshot.busy &&
+              !pendingPlans.length &&
+              config.mode === "plan" &&
+              /(?:need(?:s)?|require(?:s)?|waiting for|awaiting)\s+(?:your\s+|an?\s+)?approval|\bapprove\b[^?\n]{0,80}\?/i.test(
+                project.messages.at(-1)?.text ?? "",
+              ) &&
+              project.messages.at(-1)?.role === "assistant" && (
+                <div className="plan-followup">
+                  <span>A concrete plan is needed before approval.</span>
                   <button
-                    className="primary"
-                    onClick={() => act(() => api.approve(a.id, true))}
+                    disabled={!project.cloudAllowed || !provider?.authenticated}
+                    onClick={() =>
+                      act(() =>
+                        api.send(
+                          "Turn your proposed design into a concrete CAD plan using propose_cad_plan. Do not start modelling; show the application review buttons.",
+                        ),
+                      )
+                    }
                   >
-                    {a.operation === "build_part"
-                      ? "Create part in SOLIDWORKS"
-                      : a.operation === "modify_part"
-                        ? "Apply this feature plan"
-                        : "Approve once"}
+                    Prepare reviewable plan
                   </button>
                 </div>
-              </div>
-            ))}
+              )}
             {error && (
               <div className="error" role="alert">
                 <AlertTriangle size={16} />
@@ -869,7 +1043,12 @@ function App() {
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                    if (
+                      e.key === "Enter" &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing &&
+                      !e.repeat
+                    ) {
                       e.preventDefault();
                       void send();
                     }
@@ -946,7 +1125,7 @@ function App() {
                       ? `${cad.label} · ${project.binding?.documentId}`
                       : "No CAD session bound"}
                 </span>
-                <span>Ctrl + Enter to send</span>
+                <span>Enter to send · Shift + Enter for a new line</span>
               </div>
             </div>
           </main>
@@ -1172,52 +1351,188 @@ function App() {
                       <FolderOpen size={14} /> Save native copy to project
                     </button>
                   )}
+                  {hasDocument &&
+                    cad?.capabilities.includes("import_part") &&
+                    !(
+                      nativeDocument?.writable &&
+                      nativeDocument.projectId === project.id
+                    ) && (
+                      <button
+                        className="wide"
+                        disabled={snapshot.busy || Boolean(project.archivedAt)}
+                        onClick={() =>
+                          tool("import_part", {
+                            name: (
+                              "Copy of " +
+                              (nativeDocument?.name ?? "Part")
+                                .replace(/\.[^.]+$/, "")
+                                .replace(/[^A-Za-z0-9 _-]/g, " ")
+                            ).slice(0, 79),
+                          })
+                        }
+                      >
+                        <FileBox size={14} /> Make editable project copy
+                      </button>
+                    )}
+                  {hasDocument &&
+                    nativeDocument?.writable &&
+                    nativeDocument.projectId === project.id &&
+                    cad?.capabilities.includes("save_project_part") && (
+                      <button
+                        className="wide"
+                        disabled={snapshot.busy || Boolean(project.archivedAt)}
+                        onClick={() =>
+                          tool("save_project_part", {
+                            label: `Revision ${new Date().toLocaleString()}`,
+                          })
+                        }
+                      >
+                        <FileBox size={14} /> Save working part and revision
+                      </button>
+                    )}
                   {(result ?? lastDocumentResult) && (
                     <ToolOutput result={(result ?? lastDocumentResult)!} />
                   )}
                   <div className="rule" />
-                  <h3>Recovery checkpoints</h3>
-                  {project.operations
-                    .filter(
-                      (o) =>
-                        o.result.checkpointId &&
-                        o.binding.sessionId === project.binding?.sessionId &&
-                        (o.binding.documentId === project.binding?.documentId ||
-                          (o.result.data as { documentId?: string })
-                            ?.documentId === project.binding?.documentId),
-                    )
-                    .slice(-5)
-                    .reverse()
-                    .map((o) => (
+                  {cad?.capabilities.includes("list_project_parts") && (
+                    <section
+                      className="project-native-files"
+                      aria-label="Project native parts"
+                    >
+                      <h3>Saved project parts</h3>
+                      <p className="muted small">
+                        Reopen an editable working part from this project after
+                        restarting the app.
+                      </p>
                       <button
-                        key={o.id}
-                        className="checkpoint"
-                        disabled={snapshot.busy}
-                        onClick={() =>
-                          tool("restore_checkpoint", {
-                            checkpointId: o.result.checkpointId,
-                          })
-                        }
+                        className="wide"
+                        disabled={snapshot.busy || Boolean(project.archivedAt)}
+                        onClick={refreshFiles}
                       >
-                        <FileBox size={14} />
-                        <span>
-                          {o.operation}
-                          <small>
-                            {new Date(o.startedAt).toLocaleTimeString()}
-                          </small>
-                        </span>
-                        <ChevronRight size={13} />
+                        <RefreshCw size={13} /> Refresh saved parts
                       </button>
-                    ))}
-                  {!project.operations.some((o) => o.result.checkpointId) && (
-                    <p className="muted small">
-                      Checkpoints appear after native operations create them.
-                    </p>
+                      {files
+                        .filter((file) => file.kind === "working")
+                        .map((file) => (
+                          <button
+                            key={file.id}
+                            className="checkpoint"
+                            disabled={snapshot.busy || !file.available}
+                            onClick={() =>
+                              tool("open_project_part", { assetId: file.id })
+                            }
+                          >
+                            <FileBox size={14} />
+                            <span>
+                              {file.label}
+                              <small>
+                                {file.filename.replace("exports/", "")}
+                              </small>
+                            </span>
+                            <ChevronRight size={13} />
+                          </button>
+                        ))}
+                    </section>
                   )}
+                  <h3>Recovery checkpoints</h3>
+                  {cad?.capabilities.includes("list_checkpoints") ? (
+                    <>
+                      <p className="muted small">
+                        Saved snapshots survive restart. Restore opens a
+                        separate working copy.
+                      </p>
+                      <button
+                        className="wide"
+                        disabled={snapshot.busy || Boolean(project.archivedAt)}
+                        onClick={refreshCheckpoints}
+                      >
+                        <RefreshCw size={13} /> Refresh recovery copies
+                      </button>
+                      {checkpoints
+                        .slice()
+                        .reverse()
+                        .map((item) => (
+                          <button
+                            key={item.id}
+                            className="checkpoint"
+                            disabled={snapshot.busy || !item.available}
+                            onClick={() =>
+                              tool("restore_checkpoint", {
+                                checkpointId: `${item.kind}:${item.id}`,
+                              })
+                            }
+                          >
+                            <FileBox size={14} />
+                            <span>
+                              {item.label}
+                              <small>
+                                {new Date(item.createdAt).toLocaleString()}
+                                {!item.available ? " · Unavailable" : ""}
+                              </small>
+                            </span>
+                            <ChevronRight size={13} />
+                          </button>
+                        ))}
+                    </>
+                  ) : (
+                    project.operations
+                      .filter(
+                        (o) =>
+                          o.result.checkpointId &&
+                          o.binding.sessionId === project.binding?.sessionId &&
+                          (o.binding.documentId ===
+                            project.binding?.documentId ||
+                            (o.result.data as { documentId?: string })
+                              ?.documentId === project.binding?.documentId),
+                      )
+                      .slice(-5)
+                      .reverse()
+                      .map((o) => (
+                        <button
+                          key={o.id}
+                          className="checkpoint"
+                          disabled={snapshot.busy}
+                          onClick={() =>
+                            tool("restore_checkpoint", {
+                              checkpointId: o.result.checkpointId,
+                            })
+                          }
+                        >
+                          <FileBox size={14} />
+                          <span>
+                            {o.operation}
+                            <small>
+                              {new Date(o.startedAt).toLocaleTimeString()}
+                            </small>
+                          </span>
+                          <ChevronRight size={13} />
+                        </button>
+                      ))
+                  )}
+                  {!cad?.capabilities.includes("list_checkpoints") &&
+                    !project.operations.some((o) => o.result.checkpointId) && (
+                      <p className="muted small">
+                        Checkpoints appear after native operations create them.
+                      </p>
+                    )}
                   <div className="rule" />
                   <h3>
                     Observable activity <Terminal size={13} />
                   </h3>
+                  <div
+                    className={`activity-current ${snapshot.busy ? "active" : ""}`}
+                  >
+                    <span
+                      className={snapshot.busy ? "working-orb" : "dot green"}
+                      aria-hidden="true"
+                    />
+                    <p>
+                      {latest?.type === "progress"
+                        ? latest.message
+                        : "Ready for your next instruction."}
+                    </p>
+                  </div>
+                  \n{" "}
                   <div className="activity-list">
                     {snapshot.events
                       .filter((e) => e.type === "progress")
@@ -1242,7 +1557,9 @@ function App() {
         </div>
         <footer className="statusbar">
           <span>
-            <span className={`dot ${snapshot.busy ? "amber" : "green"}`} />
+            <span
+              className={`dot ${snapshot.busy ? "amber busy-pulse" : "green"}`}
+            />
             {snapshot.busy ? "Working" : "Ready"}
           </span>
           <span>

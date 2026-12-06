@@ -25,7 +25,10 @@ try {
   await page
     .getByRole("combobox", { name: "CAD document" })
     .selectOption("__new__");
-  await page.locator(".privacy input").check();
+  await page.locator(".privacy input").click();
+  await page.waitForFunction(
+    () => document.querySelector(".privacy input")?.checked === true,
+  );
   await page
     .getByRole("textbox", { name: "Engineering instruction" })
     .fill(
@@ -36,8 +39,9 @@ try {
   const start = Date.now();
   while (true) {
     const state = await page.evaluate(() => window.cadCopilot.snapshot());
-    if (state.approvals.length) {
-      const approval = state.approvals[0];
+    const project = state.projects.find((p) => p.id === state.activeProjectId);
+    const approval = project.cadPlans?.find((p) => p.status === "pending");
+    if (approval && !state.busy) {
       approvals.push(approval);
       console.log(
         "Reviewing live synthetic plan:",
@@ -47,10 +51,10 @@ try {
       if (approval.operation !== "build_part")
         throw new Error("Unexpected write request: " + approval.operation);
       await page
-        .getByRole("button", { name: "Create part in SOLIDWORKS", exact: true })
+        .getByRole("button", { name: "Approve plan", exact: true })
         .click();
+      continue;
     }
-    const project = state.projects.find((p) => p.id === state.activeProjectId);
     if (!state.busy && project.messages.length) break;
     if (Date.now() - start > 1200000) throw new Error("Full chat timed out.");
     await page.waitForTimeout(500);

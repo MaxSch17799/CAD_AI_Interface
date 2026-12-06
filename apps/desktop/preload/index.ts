@@ -14,7 +14,10 @@ const api: DesktopApi = {
   send: (p) => ipcRenderer.invoke("agent:send", p),
   cancel: () => ipcRenderer.invoke("agent:cancel"),
   runTool: (op, args) => ipcRenderer.invoke("cad:tool", op, args),
-  approve: (id, allow) => ipcRenderer.invoke("cad:approve", id, allow),
+  approve: (id, allow, feedback) =>
+    ipcRenderer.invoke("cad:approve", id, allow, feedback),
+  reviewPlan: (id, decision, feedback) =>
+    ipcRenderer.invoke("cad:review-plan", id, decision, feedback),
   onEvent: (listener) => {
     const handler = (_: Electron.IpcRendererEvent, event: AppEvent) =>
       listener(event);

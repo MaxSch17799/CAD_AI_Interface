@@ -794,6 +794,9 @@ summary {
   padding: 0 3px;
 }
 .approval {
+  flex-shrink: 0;
+  max-height: 38vh;
+  overflow: auto;
   margin: 8px 30px;
   padding: 15px;
   border: 1px solid #5b8674;
@@ -820,6 +823,116 @@ summary {
   background: var(--accent);
   color: #163d30;
   border-color: transparent;
+}
+.plan-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 12px 0;
+}
+.plan-feedback textarea {
+  min-height: 70px;
+  resize: vertical;
+  padding: 10px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  font: inherit;
+}
+.working-live {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 30px;
+  padding: 12px 15px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  flex-shrink: 0;
+}
+.working-live > div {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+.working-live strong {
+  font-size: 12px;
+}
+.working-live span:not(.working-orb) {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.working-live time {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.working-orb {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px #6ac2a322;
+  flex-shrink: 0;
+  animation: cad-pulse 1.8s ease-in-out infinite;
+}
+.busy-pulse {
+  animation: cad-pulse 1.8s ease-in-out infinite;
+}
+.activity-current {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.activity-current p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.55;
+}
+.plan-followup {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 15px;
+  margin: 8px 30px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+@keyframes cad-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+    box-shadow:
+      0 0 0 3px #6ac2a31a,
+      0 0 5px #6ac2a333;
+  }
+  50% {
+    opacity: 1;
+    box-shadow:
+      0 0 0 6px #6ac2a329,
+      0 0 15px #6ac2a377;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .working-orb,
+  .busy-pulse {
+    animation: none;
+  }
 }
 .dialog-overlay {
   position: fixed;
