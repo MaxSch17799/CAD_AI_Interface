@@ -67,6 +67,7 @@ export class ToolBroker {
         "list_documents",
         "create_mounting_plate",
         "build_part",
+        "import_reference_step",
         "list_project_parts",
         "open_project_part",
         "list_checkpoints",

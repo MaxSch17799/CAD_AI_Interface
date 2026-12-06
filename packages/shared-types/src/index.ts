@@ -24,6 +24,7 @@ export type Operation =
   | "list_project_parts"
   | "open_project_part"
   | "import_part"
+  | "import_reference_step"
   | "save_project_part"
   | "list_checkpoints";
 export interface CadDocument {
@@ -115,8 +116,21 @@ export interface ToolRequest {
 export interface ToolResult {
   ok: boolean;
   data?: unknown;
+  /** Transient vision inputs. Never persist in project history or logs. */
+  images?: { imageUrl: string }[];
   error?: { code: string; message: string };
   checkpointId?: string;
+}
+export interface ProjectReference {
+  id: string;
+  name: string;
+  kind: "image" | "pdf" | "step";
+  filename: string;
+  bytes: number;
+  sha256: string;
+  createdAt: string;
+  sourceUrl?: string;
+  finalUrl?: string;
 }
 export interface CadAdapter {
   id: CadProgram;
@@ -296,6 +310,14 @@ export type AppEvent =
   | { type: "progress"; message: string; timestamp: string }
   | { type: "error"; message: string };
 export interface DesktopApi {
+  listReferences(projectId: string): Promise<ProjectReference[]>;
+  attachReferences(projectId: string): Promise<ProjectReference[]>;
+  previewReference(
+    projectId: string,
+    assetId: string,
+    page?: number,
+  ): Promise<ToolResult>;
+  openReferenceSource(projectId: string, assetId: string): Promise<void>;
   snapshot(): Promise<AppSnapshot>;
   diagnose(): Promise<AppSnapshot>;
   launchCad(program: CadProgram): Promise<string>;

@@ -19,19 +19,20 @@ import queue
 import uuid
 import base64
 from project_files import ProjectFiles
+from reference_files import resolve_step
 
 sys.path.insert(0, str(Path(__file__).parent / 'vendor'))
 import pythoncom
 from win32com.client import VARIANT
 from solidworks_mcp import binding
 from solidworks_mcp.session import SolidWorksSession
-from solidworks_mcp.constants import SW_TOGGLE_INPUT_DIM_VAL_ON_CREATE, SW_PREF_DEFAULT_TEMPLATE_PART
+from solidworks_mcp.constants import SW_TOGGLE_INPUT_DIM_VAL_ON_CREATE, SW_PREF_DEFAULT_TEMPLATE_PART, SW_TOGGLE_3D_INTERCONNECT
 from native_view import NativeView
 
 OPERATIONS = ['list_documents', 'get_model_state', 'get_selection', 'build_part', 'modify_part',
               'inspect_geometry', 'validate_model', 'save_native', 'export_step',
               'create_checkpoint', 'restore_checkpoint', 'list_project_parts', 'open_project_part',
-              'import_part', 'save_project_part', 'list_checkpoints', 'get_viewport', 'inspect_reference', 'measure_references', 'sketch_face', 'get_assembly_structure']
+              'import_part', 'import_reference_step', 'save_project_part', 'list_checkpoints', 'get_viewport', 'inspect_reference', 'measure_references', 'sketch_face', 'get_assembly_structure']
 ACTIONS = {'box', 'cylinder', 'disc', 'profile', 'revolve', 'loft', 'hole', 'pocket', 'fillet', 'chamfer', 'shell', 'dimension', 'linear_pattern'}
 
 def now(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -334,6 +335,43 @@ class Driver:
         folder = self.folder(project_id)
         if operation == 'list_documents': return dict(ok=True,data=dict(documents=documents))
         repo=self.repository(project_id)
+        if operation=='import_reference_step':
+            require(document_id=='__new__','NEW_PART_REQUIRED','Choose Create a new part before importing STEP.')
+            require(set(args)=={'assetId','name'} and isinstance(args['name'],str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9 _-]{0,79}',args['name']),'INVALID_ARGUMENTS','Invalid reference import arguments.')
+            try: reference,source=resolve_step(self.workspace,project_id,args['assetId'])
+            except (ValueError,OSError) as exc: raise Fault('REFERENCE_INVALID',str(exc)) from exc
+            sw=self.session._sw
+            before={d.GetTitle() for d in self.session._open_documents()}
+            interconnect=sw.GetUserPreferenceToggle(SW_TOGGLE_3D_INTERCONNECT)
+            try:
+                sw.SetUserPreferenceToggle(SW_TOGGLE_3D_INTERCONNECT,False)
+                require(not sw.GetUserPreferenceToggle(SW_TOGGLE_3D_INTERCONNECT),'IMPORT_PREFERENCE_FAILED','Could not disable linked 3D Interconnect import.')
+                self.session.open_part(str(source))
+                model=self.session._model
+                require(not model.GetDependencies2(True,False,False),'DEPENDENCIES_UNSUPPORTED','The imported geometry retains external references.')
+                part=binding.wrap(model,self.session._mod.IPartDoc)
+                solids=part.GetBodies2(0,False) or ()
+                surfaces=part.GetBodies2(1,False) or ()
+                require(len(solids)==1 and not surfaces,'SINGLE_SOLID_REQUIRED','STEP must contain exactly one solid and no surface bodies.')
+                body=binding.wrap(solids[0],self.session._mod.IBody2)
+                require(int(body.Check2())==0 and math.isfinite(body.GetMassProperties(1.0)[3]) and body.GetMassProperties(1.0)[3]>0,'INVALID_SOLID','Imported solid failed native integrity or volume checks.')
+                target=folder/('imported-'+uuid.uuid4().hex+'.sldprt')
+                self.session.save_part(str(target))
+                require(Path(model.GetPathName()).resolve()==target and target.is_file(),'SAVE_FAILED','Imported native file was not saved to the project.')
+                key=self.register(model,project_id)
+                details=self.details(key)
+                require(details['validation']['passed'],'VALIDATION_FAILED','Imported native part failed model checks.')
+                working=self.remember_file(project_id,target,label=args['name'])
+                self.models[key]=working['modelId']
+                checkpoint=self.checkpoint(key,folder)
+                details=self.details(key)
+                return dict(ok=True,checkpointId=checkpoint,data=dict(**details,assetId=working['id'],referenceId=reference['id'],sourceSha256=reference['sha256'],geometryOrigin='Imported STEP solid; original parametric history is not recovered. Native additions are supported.',sourcePreserved=True))
+            except Exception:
+                self.session._close_new_documents(before)
+                raise
+            finally:
+                sw.SetUserPreferenceToggle(SW_TOGGLE_3D_INTERCONNECT,interconnect)
+                require(bool(sw.GetUserPreferenceToggle(SW_TOGGLE_3D_INTERCONNECT))==bool(interconnect),'PREFERENCE_RESTORE_FAILED','Native import finished or stopped, but restoring the previous 3D Interconnect setting failed. Check native System Options before continuing.')
         if operation=='list_project_parts':
             # Migrate recognised v0.3 working files before listing them.
             for key,owner in list(self.owners.items()):

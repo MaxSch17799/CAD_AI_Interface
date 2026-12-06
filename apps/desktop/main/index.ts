@@ -12,8 +12,10 @@ import {
   writeFileSync,
   mkdirSync,
   cpSync,
+  statSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, resolve, basename } from "node:path";
+import { publicUrl } from "./reference-network";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { Controller } from "./controller";
@@ -195,6 +197,48 @@ async function start() {
     );
     mkdirSync(folder, { recursive: true });
     return shell.openPath(folder);
+  });
+  handle("references:list", (projectId) =>
+    controller.referenceLibrary(z.string().uuid().parse(projectId)).list(),
+  );
+  handle("references:preview", (projectId, assetId, page) =>
+    controller
+      .referenceLibrary(z.string().uuid().parse(projectId))
+      .execute("view_reference", {
+        assetId: z.string().uuid().parse(assetId),
+        page: z.number().int().min(1).max(500).default(1).parse(page),
+      }),
+  );
+  handle("references:attach", async (projectId) => {
+    const key = z.string().uuid().parse(projectId);
+    controller.referenceLibrary(key, true);
+    const selection = await dialog.showOpenDialog(window, {
+      title: "Attach engineering references",
+      properties: ["openFile", "multiSelections"],
+      filters: [
+        {
+          name: "Images, drawings and STEP",
+          extensions: ["png", "jpg", "jpeg", "webp", "pdf", "step", "stp"],
+        },
+      ],
+    });
+    const library = controller.referenceLibrary(key, true);
+    if (selection.canceled) return [];
+    if (selection.filePaths.length > 20)
+      throw new Error("Attach at most 20 references at once.");
+    return selection.filePaths.map((path) => {
+      if (statSync(path).size > 32 * 1024 * 1024)
+        throw new Error("Reference exceeds 32 MiB.");
+      return library.add(readFileSync(path), basename(path));
+    });
+  });
+  handle("references:source", (projectId, assetId) => {
+    const { asset } = controller
+      .referenceLibrary(z.string().uuid().parse(projectId))
+      .resolve(z.string().uuid().parse(assetId));
+    if (!asset.sourceUrl)
+      throw new Error("This reference was attached locally.");
+    return shell.openExternal(publicUrl(asset.sourceUrl).href);
   });
   handle("bridge:install", async () => {
     const selection = await dialog.showOpenDialog(window, {

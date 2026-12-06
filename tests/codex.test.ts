@@ -245,7 +245,7 @@ describe("Codex protocol with a fake process", () => {
     expect(policy.features.apps).toBe(false);
     expect(policy.features.hooks).toBe(false);
     expect(policy.mcp_servers.unrelated_server.enabled).toBe(false);
-    expect(policy.web_search).toBe("disabled");
+    expect(policy.web_search).toBe("live");
   });
   it("prevents new tools after cancellation and sends turn interrupt", async () => {
     const abort = new AbortController();

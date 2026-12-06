@@ -29,6 +29,11 @@ import { FreecadAdapter } from "../../../packages/cad-adapters/src/freecad";
 import { SolidworksAdapter } from "../../../packages/cad-adapters/src/solidworks";
 import { CodexProvider } from "../../../packages/ai-providers/src/codex";
 import { promptBlocker } from "../../../packages/core/src/prompt-readiness";
+import {
+  ReferenceLibrary,
+  referenceTools,
+  isReferenceTool,
+} from "./references";
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
   mode: "plan",
@@ -50,7 +55,7 @@ export class Controller {
     sessions: [],
     providers: [],
     platform: process.platform,
-    appVersion: "0.6.0",
+    appVersion: "0.7.0",
     python: "Not probed; FreeCAD uses its own embedded Python.",
     timestamp: "",
   };
@@ -134,6 +139,7 @@ export class Controller {
             "sketch_face",
             "restore_checkpoint",
             "import_part",
+            "import_reference_step",
             "open_project_part",
           ].includes(entry.operation)
         )
@@ -250,6 +256,16 @@ export class Controller {
   }
   private publish() {
     this.emit({ type: "snapshot", snapshot: this.snapshot() });
+  }
+  referenceLibrary(projectId: string, write = false) {
+    const project = this.projects.find((p) => p.id === projectId);
+    if (!project || projectId !== this.activeId)
+      throw new Error("Select this project before opening its references.");
+    if (write && (this.busy || project.archivedAt))
+      throw new Error(
+        "Wait for the task to finish and restore the project before attaching references.",
+      );
+    return new ReferenceLibrary(this.directory, projectId);
   }
   private progress(message: string) {
     const event: AppEvent = {
@@ -545,7 +561,7 @@ export class Controller {
           .slice(-3)
           .map(({ result, ...plan }) => plan),
       });
-      const tools = discoverTools(operations);
+      const tools = [...referenceTools, ...discoverTools(operations)];
       if (this.config.mode === "plan" || this.config.mode === "advanced") {
         const proposal = proposalTool(operations);
         if (proposal) tools.unshift(proposal);
@@ -577,6 +593,16 @@ export class Controller {
           else if (event.type === "error") this.progress(event.message);
         },
         async (name, args) => {
+          if (isReferenceTool(name) && !proposalMade) {
+            const result = await new ReferenceLibrary(
+              this.directory,
+              p.id,
+            ).execute(name, args, this.abort?.signal);
+            this.progress(
+              `${name.replaceAll("_", " ")}: ${result.ok ? "completed" : result.error?.message}`,
+            );
+            return result;
+          }
           if (proposalMade)
             return {
               ok: false,
@@ -671,7 +697,9 @@ export class Controller {
   ): Promise<ToolResult> {
     const proposal = parseProposal(raw, operations);
     if (
-      ["build_part", "create_mounting_plate"].includes(proposal.operation) &&
+      ["build_part", "create_mounting_plate", "import_reference_step"].includes(
+        proposal.operation,
+      ) &&
       binding.documentId !== "__new__"
     )
       throw new Error(

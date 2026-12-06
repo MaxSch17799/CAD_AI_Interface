@@ -44,6 +44,7 @@ const CadModelView = lazy(() =>
   import("./CadModelView").then((module) => ({ default: module.CadModelView })),
 );
 import { AssemblyStructure } from "./AssemblyStructure";
+import { ReferenceLibrary } from "./ReferenceLibrary";
 import { promptBlocker } from "../../../../packages/core/src/prompt-readiness";
 import { useProjectDraft } from "./useProjectDraft";
 declare global {
@@ -267,7 +268,9 @@ function App() {
   const [modelFocus, setModelFocus] = useState(false);
   const [settings, setSettings] = useState(false);
   const [result, setResult] = useState<ToolResult>();
-  const [tab, setTab] = useState<"inspector" | "diagnostics">("inspector");
+  const [tab, setTab] = useState<"inspector" | "diagnostics" | "references">(
+    "inspector",
+  );
   const [launchStatus, setLaunchStatus] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [projectDialog, setProjectDialog] = useState<{
@@ -1143,8 +1146,8 @@ function App() {
                       )
                     }
                   />{" "}
-                  Allow this project’s prompt, context and CAD tool results to
-                  be sent to the selected cloud AI
+                  Allow this project’s prompts, context, inspected references
+                  and CAD tool results to be sent to the selected cloud AI
                 </label>
               </div>
               <div className="composer">
@@ -1277,13 +1280,27 @@ function App() {
                   Model details
                 </button>
                 <button
+                  className={tab === "references" ? "active" : ""}
+                  onClick={() => setTab("references")}
+                >
+                  References
+                </button>
+                <button
                   className={tab === "diagnostics" ? "active" : ""}
                   onClick={() => setTab("diagnostics")}
                 >
                   Connections
                 </button>
               </div>
-              {tab === "diagnostics" ? (
+              {tab === "references" ? (
+                <ReferenceLibrary
+                  key={project.id}
+                  api={api}
+                  projectId={project.id}
+                  busy={snapshot.busy}
+                  archived={!!project.archivedAt}
+                />
+              ) : tab === "diagnostics" ? (
                 <div className="inspector-content">
                   <h3>Connection health</h3>
                   <button

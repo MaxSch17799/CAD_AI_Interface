@@ -1,6 +1,14 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopApi, AppEvent } from "../../../packages/shared-types/src";
 const api: DesktopApi = {
+  listReferences: (projectId) =>
+    ipcRenderer.invoke("references:list", projectId),
+  attachReferences: (projectId) =>
+    ipcRenderer.invoke("references:attach", projectId),
+  previewReference: (projectId, assetId, page) =>
+    ipcRenderer.invoke("references:preview", projectId, assetId, page),
+  openReferenceSource: (projectId, assetId) =>
+    ipcRenderer.invoke("references:source", projectId, assetId),
   snapshot: () => ipcRenderer.invoke("app:snapshot"),
   clearGeometrySelection: () => ipcRenderer.invoke("cad:clear-selection"),
   diagnose: () => ipcRenderer.invoke("app:diagnose"),

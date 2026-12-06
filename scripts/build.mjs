@@ -7,7 +7,7 @@ await build({
   platform: "node",
   format: "cjs",
   outfile: "dist/main/index.cjs",
-  external: ["electron", "node:sqlite"],
+  external: ["electron", "node:sqlite", "pdfjs-dist/*", "@napi-rs/canvas"],
   target: "node22",
   sourcemap: true,
 });

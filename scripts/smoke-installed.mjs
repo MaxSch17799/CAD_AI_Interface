@@ -27,6 +27,27 @@ try {
     .getByRole("textbox", { name: "Engineering instruction" })
     .waitFor();
   const snapshot = await page.evaluate(() => window.cadCopilot.diagnose());
+  const references = await page.evaluate(
+    (id) => window.cadCopilot.listReferences(id),
+    snapshot.activeProjectId,
+  );
+  const catalogue = references.find(
+    (asset) => asset.name === "Peli Air Cases Catalogue 2024",
+  );
+  if (catalogue) {
+    await page.getByRole("button", { name: "References", exact: true }).click();
+    await page
+      .locator(".reference-list button")
+      .filter({ hasText: catalogue.name })
+      .click();
+    await page.getByLabel("Reference PDF page").fill("5");
+    await page.locator(".reference-preview img").waitFor({ timeout: 60000 });
+    await page.getByText("Drawing text", { exact: true }).click();
+    await page
+      .locator(".reference-text")
+      .filter({ hasText: "1607 AIR" })
+      .waitFor();
+  }
   const summary = {
     version: snapshot.diagnostics.appVersion,
     sessions: snapshot.diagnostics.sessions.map(
@@ -36,9 +57,10 @@ try {
     visible: await app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0].isVisible(),
     ),
+    referenceCataloguePreview: !!catalogue,
   };
   if (
-    summary.version !== "0.6.0" ||
+    summary.version !== "0.7.0" ||
     !summary.visible ||
     !summary.providerReady ||
     summary.sessions.some((s) => !s.ready)
@@ -53,7 +75,7 @@ try {
     JSON.stringify({ passed: true, ...summary }, null, 2),
   );
   console.log(
-    "PASS: installed 0.6.0 opens visibly with saved Codex, FreeCAD and SOLIDWORKS connections; project consent unchanged.",
+    "PASS: installed 0.7.0 opens visibly with saved Codex, FreeCAD and SOLIDWORKS connections; project consent unchanged.",
   );
 } finally {
   await app.close();

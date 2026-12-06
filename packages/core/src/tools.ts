@@ -103,6 +103,12 @@ export const operationSchemas = {
   import_part: z
     .object({ name: z.string().regex(/^[A-Za-z][A-Za-z0-9 _-]{0,79}$/) })
     .strict(),
+  import_reference_step: z
+    .object({
+      assetId: z.string().uuid(),
+      name: z.string().regex(/^[A-Za-z][A-Za-z0-9 _-]{0,79}$/),
+    })
+    .strict(),
   save_project_part: z
     .object({ label: z.string().trim().min(1).max(120).optional() })
     .strict(),
@@ -137,6 +143,7 @@ export const operationSchemas = {
 export const writeOperations = new Set<Operation>([
   "sketch_face",
   "import_part",
+  "import_reference_step",
   "save_project_part",
   "build_part",
   "modify_part",
@@ -164,6 +171,8 @@ const descriptions: Record<Operation, string> = {
     "Open a saved working native part from this project by assetId. Use restore_checkpoint for immutable revisions. Returns a new explicit document binding.",
   import_part:
     "Create an editable working copy of the selected saved external SLDPRT in this project. The source remains open and unchanged. Referenced/dependent parts are rejected until dependency copying is supported. Includes the selected document's unsaved state.",
+  import_reference_step:
+    "Import a downloaded/attached project STEP reference by assetId into a NEW independent project-owned SOLIDWORKS part. Choose Create a new part first. Single solid only; STEP assemblies/surfaces are rejected. Saves a native working file and checkpoint. Imported BRep has no recovered original parametric history; subsequent supported native features remain editable. Source STEP and native Interconnect preference are preserved. No arbitrary paths.",
   save_project_part:
     "Save the selected project-owned part's current state and retain an immutable native revision. Never saves an external source. Optional revision label.",
   list_checkpoints:

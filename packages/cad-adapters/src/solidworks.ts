@@ -30,6 +30,7 @@ const supported = new Set([
   "list_project_parts",
   "open_project_part",
   "import_part",
+  "import_reference_step",
   "save_project_part",
   "list_checkpoints",
 ]);
@@ -173,6 +174,7 @@ export class SolidworksAdapter implements CadAdapter {
                 "restore_checkpoint",
                 "open_project_part",
                 "import_part",
+                "import_reference_step",
                 "save_project_part",
               ].includes(request?.operation ?? "")
             ? 180_000
@@ -266,6 +268,7 @@ export class SolidworksAdapter implements CadAdapter {
             "create_checkpoint",
             "restore_checkpoint",
             "import_part",
+            "import_reference_step",
             "save_project_part",
           ].includes(request.operation)
             ? "OUTCOME_UNKNOWN"
