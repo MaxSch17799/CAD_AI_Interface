@@ -15,7 +15,12 @@ export type Operation =
   | "modify_part"
   | "inspect_geometry"
   | "validate_model"
-  | "save_native";
+  | "save_native"
+  | "list_project_parts"
+  | "open_project_part"
+  | "import_part"
+  | "save_project_part"
+  | "list_checkpoints";
 export interface CadDocument {
   id: string;
   name: string;
@@ -23,6 +28,8 @@ export interface CadDocument {
   modified?: boolean;
   writable?: boolean;
   projectId?: string;
+  modelId?: string;
+  assetId?: string;
 }
 export interface CadSession {
   id: string;
@@ -48,6 +55,7 @@ export interface ToolRequest {
   binding: CadBinding;
   taskId: string;
   projectId?: string;
+  expectedUpdateStamp?: number;
 }
 export interface ToolResult {
   ok: boolean;
@@ -116,6 +124,7 @@ export interface AgentRequest {
   context: string;
   tools: AgentTool[];
   signal?: AbortSignal;
+  onStopping?: () => void;
 }
 export type AgentEvent =
   | { type: "text"; delta: string }
@@ -157,6 +166,29 @@ export interface Project {
   decisions: string[];
   operations: OperationRecord[];
   cloudAllowed: boolean;
+  cadPlans?: CadPlan[];
+}
+export interface CadPlan {
+  id: string;
+  summary: string;
+  operation: Operation;
+  arguments: Record<string, unknown>;
+  binding: CadBinding;
+  createdAt: string;
+  status:
+    | "pending"
+    | "executing"
+    | "completed"
+    | "declined"
+    | "changes_requested"
+    | "failed";
+  feedback?: string;
+  result?: ToolResult;
+  expectedUpdateStamp?: number;
+}
+export interface ApprovalDecision {
+  allow: boolean;
+  feedback?: string;
 }
 export interface OperationRecord {
   id: string;
@@ -200,6 +232,7 @@ export interface AppSnapshot {
   busy: boolean;
   events: AppEvent[];
   approvals: Approval[];
+  task?: { projectId: string; startedAt: string; stopping: boolean };
 }
 export type AppEvent =
   | { type: "snapshot"; snapshot: AppSnapshot }
@@ -222,7 +255,12 @@ export interface DesktopApi {
     operation: Operation,
     args: Record<string, unknown>,
   ): Promise<ToolResult>;
-  approve(id: string, allow: boolean): Promise<void>;
+  approve(id: string, allow: boolean, feedback?: string): Promise<void>;
+  reviewPlan(
+    id: string,
+    decision: "approve" | "decline" | "changes",
+    feedback?: string,
+  ): Promise<void>;
   onEvent(listener: (event: AppEvent) => void): () => void;
   openProjectFolder(): Promise<void>;
   installFreecadBridge(): Promise<string>;

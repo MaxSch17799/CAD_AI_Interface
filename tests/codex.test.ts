@@ -67,6 +67,57 @@ const request = {
 };
 beforeEach(() => vi.clearAllMocks());
 describe("Codex protocol with a fake process", () => {
+  it("does not consume the provider idle budget while an accepted CAD tool is running", async () => {
+    vi.useFakeTimers();
+    let release!: () => void;
+    let entered!: () => void;
+    const enteredTool = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    fakeServer((m, s) => {
+      if (m.method === "turn/start") {
+        s({ id: m.id, result: { turn: { id: "turn1" } } });
+        s({
+          id: 900,
+          method: "item/tool/call",
+          params: {
+            threadId: "thread1",
+            turnId: "turn1",
+            callId: "slow",
+            tool: "get_model_state",
+            arguments: {},
+          },
+        });
+      }
+      if (m.id === 900 && m.result)
+        s({
+          method: "turn/completed",
+          params: {
+            threadId: "thread1",
+            turn: { id: "turn1", status: "completed" },
+          },
+        });
+    });
+    const run = new CodexProvider({ idleMs: 100, activeMs: 500 }).run(
+      request,
+      () => {},
+      async () => {
+        entered();
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return { ok: true };
+      },
+    );
+    try {
+      await enteredTool;
+      await vi.advanceTimersByTimeAsync(1_200_000);
+      release();
+      await run;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("separates streamed message items and does not duplicate completion snapshots", async () => {
     fakeServer((m, s) => {
       if (m.method !== "turn/start") return;

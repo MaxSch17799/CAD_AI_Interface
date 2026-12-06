@@ -42,6 +42,15 @@ export const plateSchema = z
       });
   });
 export const operationSchemas = {
+  list_project_parts: z.object({}).strict(),
+  open_project_part: z.object({ assetId: z.string().uuid() }).strict(),
+  import_part: z
+    .object({ name: z.string().regex(/^[A-Za-z][A-Za-z0-9 _-]{0,79}$/) })
+    .strict(),
+  save_project_part: z
+    .object({ label: z.string().trim().min(1).max(120).optional() })
+    .strict(),
+  list_checkpoints: z.object({}).strict(),
   build_part: buildPartSchema,
   modify_part: modifyPartSchema,
   inspect_geometry: inspectGeometrySchema,
@@ -70,6 +79,8 @@ export const operationSchemas = {
     .strict(),
 } satisfies Record<Operation, z.ZodType>;
 export const writeOperations = new Set<Operation>([
+  "import_part",
+  "save_project_part",
   "build_part",
   "modify_part",
   "save_native",
@@ -80,10 +91,20 @@ export const writeOperations = new Set<Operation>([
   "create_checkpoint",
 ]);
 const descriptions: Record<Operation, string> = {
+  list_project_parts:
+    "List this project's native working parts and saved revisions. Asset IDs are scoped to this project; no arbitrary paths.",
+  open_project_part:
+    "Open a saved working native part from this project by assetId. Use restore_checkpoint for immutable revisions. Returns a new explicit document binding.",
+  import_part:
+    "Create an editable working copy of the selected saved external SLDPRT in this project. The source remains open and unchanged. Referenced/dependent parts are rejected until dependency copying is supported. Includes the selected document's unsaved state.",
+  save_project_part:
+    "Save the selected project-owned part's current state and retain an immutable native revision. Never saves an external source. Optional revision label.",
+  list_checkpoints:
+    "List this project's persisted checkpoints for the selected logical model, including after app/worker restart. Recovery opens a separate copy; the original is preserved.",
   build_part:
-    "Create a new editable SOLIDWORKS part from a complete, ordered native feature plan. Show the user the design intent and assumptions first. The whole plan gets one approval. New native part is checkpointed before features and saved automatically in this project's folder. Actions: box (origin to width/height on XY, extruded +Z), cylinder/disc, profile, blind/through hole on any face at a 3D center, pocket, fillet, chamfer, shell, dimension and linear_pattern. mm throughout. Fillet/chamfer edges: all, x/y/z, feature:Name, +z:outline, or comma-separated current edge indices. Name every feature uniquely. Dice pips can be blind circular recesses with small chamfers; do not claim spherical pips. Plan completes with native model checks. Stops on first failed feature, retaining its checkpoint and partial part.",
+    "Create a new editable SOLIDWORKS part from a complete, ordered native feature plan. Show the user the design intent and assumptions first. The whole plan gets one approval. New native part is checkpointed before features and saved automatically in this project's folder. Actions: box (origin to width/height on XY, extruded +Z), cylinder/disc, profile, revolve, loft, blind/through hole on any face at a 3D center, pocket, fillet, chamfer, shell, dimension and linear_pattern. Revolve: closed points [radius, axialY] on XY about Y, radii nonnegative, angle in degrees (0,360]. Loft: parallel XY sections at heights along +Z, heights start at 0 and increase, profiles all circles {center:[x,y],diameter} or polygons with matching vertex counts and consistent ordering; no guides or tangent constraints. mm throughout. Fillet/chamfer edges: all, x/y/z, feature:Name, +z:outline, or comma-separated current edge indices. Name every feature uniquely. Dice pips can be blind circular recesses with small chamfers; do not claim spherical pips. Plan completes with native model checks. Stops on first failed feature, retaining its checkpoint and partial part.",
   modify_part:
-    "Apply an ordered feature plan to the bound SOLIDWORKS part owned by this project. Creates a native copy checkpoint first. Same action schema as build_part. Inspect faces/edges/dimensions before referring to their indices. Changes remain unsaved until native Save or save_native creates a new revision. General editing of externally opened documents is currently blocked.",
+    "Apply an ordered feature plan to the bound SOLIDWORKS part owned by this project. Creates a native copy checkpoint first. Same action schema as build_part. Inspect faces/edges/dimensions before referring to their indices. Changes remain unsaved until save_project_part saves the working file and an immutable revision. For external parts, use import_part first to make an independent project-owned copy; dependent parts are rejected.",
   inspect_geometry:
     "Read bound SOLIDWORKS native faces, edges, dimensions or mass. Feature filter applies to edges. Use returned dimension names to edit source dimensions, and inspect current edges before explicit index selection.",
   validate_model:
@@ -94,7 +115,7 @@ const descriptions: Record<Operation, string> = {
   get_model_state:
     "Inspect the bound document feature tree, actual BRep, parameters and rebuild state.",
   get_selection:
-    "Read actual selected native geometry references in the bound document.",
+    "Read actual selected native geometry references in the bound document. SOLIDWORKS edge selections return an opaque selection: token for fillet/chamfer edges, valid only for this exact unchanged native document. Recapture after a model edit.",
   create_mounting_plate:
     "Create a native parametric mounting plate in a new empty document. All dimensions in millimetres. Four through holes, symmetric edge offsets and outer vertical corner fillets.",
   set_plate_length:
@@ -116,6 +137,50 @@ export function discoverTools(operations: Operation[]): AgentTool[] {
       unknown
     >,
   }));
+}
+export function proposalTool(operations: Operation[]): AgentTool | undefined {
+  const writes = operations.filter((op) => writeOperations.has(op));
+  if (!writes.length) return undefined;
+  return {
+    name: "propose_cad_plan",
+    description:
+      "Present a concrete CAD operation for the application's Approve / Decline / Request changes buttons. This stores the exact validated operation without executing it. Use this whenever modelling needs approval. Do not ask for approval in prose alone or wait for the user to type approval. After proposing, stop making CAD calls and tell the user to review the plan card. Approval executes these exact arguments directly, without another model turn.",
+    inputSchema: {
+      anyOf: writes.map((operation) => ({
+        type: "object",
+        additionalProperties: false,
+        required: ["summary", "operation", "arguments"],
+        properties: {
+          summary: { type: "string", minLength: 1, maxLength: 3000 },
+          operation: { type: "string", const: operation },
+          arguments: z.toJSONSchema(operationSchemas[operation]),
+        },
+      })),
+    },
+  };
+}
+export function parseProposal(value: unknown, operations: Operation[]) {
+  const parsed = z
+    .object({
+      summary: z.string().trim().min(1).max(3000),
+      operation: z.string(),
+      arguments: z.record(z.string(), z.unknown()),
+    })
+    .strict()
+    .parse(value);
+  const operation = parsed.operation as Operation;
+  if (!operations.includes(operation) || !writeOperations.has(operation))
+    throw new Error(
+      "This CAD operation cannot be proposed for the selected target.",
+    );
+  return {
+    summary: parsed.summary,
+    operation,
+    arguments: operationSchemas[operation].parse(parsed.arguments) as Record<
+      string,
+      unknown
+    >,
+  };
 }
 export function parsePlate(value: unknown): PlateParameters {
   return plateSchema.parse(value);

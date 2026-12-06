@@ -22,6 +22,11 @@ const supported = new Set([
   "export_step",
   "create_checkpoint",
   "restore_checkpoint",
+  "list_project_parts",
+  "open_project_part",
+  "import_part",
+  "save_project_part",
+  "list_checkpoints",
 ]);
 /** A single STA worker owns typed COM references and document lifetime IDs. */
 export class SolidworksAdapter implements CadAdapter {
@@ -134,9 +139,7 @@ export class SolidworksAdapter implements CadAdapter {
     });
     child.on("exit", () => {
       if (this.child === child)
-        this.stop(
-          "SOLIDWORKS worker exited. Check connections again.",
-        );
+        this.stop("SOLIDWORKS worker exited. Check connections again.");
     });
     child.stdin.on("error", () => {
       if (this.child === child) this.stop("SOLIDWORKS worker input closed.");
@@ -159,6 +162,9 @@ export class SolidworksAdapter implements CadAdapter {
                 "save_native",
                 "create_checkpoint",
                 "restore_checkpoint",
+                "open_project_part",
+                "import_part",
+                "save_project_part",
               ].includes(request?.operation ?? "")
             ? 180_000
             : 20_000,
@@ -207,7 +213,7 @@ export class SolidworksAdapter implements CadAdapter {
         error: {
           code: "NOT_SUPPORTED",
           message:
-            "SOLIDWORKS modelling is not enabled. This connector supports native inspection.",
+            "This operation is not supported by the SOLIDWORKS connector.",
         },
       };
     const parsed = operationSchemas[request.operation].safeParse(
@@ -249,6 +255,8 @@ export class SolidworksAdapter implements CadAdapter {
             "save_native",
             "create_checkpoint",
             "restore_checkpoint",
+            "import_part",
+            "save_project_part",
           ].includes(request.operation)
             ? "OUTCOME_UNKNOWN"
             : "INSPECTION_FAILED",

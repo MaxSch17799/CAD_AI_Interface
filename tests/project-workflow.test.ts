@@ -43,6 +43,67 @@ describe("engineering project lifecycle", () => {
   });
 });
 describe("feature plan boundary", () => {
+  it("rejects unsafe revolve and loft geometry before native dispatch", () => {
+    const revolve = {
+      action: "revolve",
+      name: "Turned",
+      points: [
+        [0, 0],
+        [10, 0],
+        [10, 30],
+        [0, 30],
+      ],
+      angle: 360,
+    };
+    const loft = {
+      action: "loft",
+      name: "Blend",
+      profiles: [
+        { center: [0, 0], diameter: 20 },
+        { center: [0, 0], diameter: 10 },
+      ],
+      heights: [0, 30],
+    };
+    for (const step of [revolve, loft])
+      expect(
+        buildPartSchema.safeParse({ name: "Shape", steps: [step] }).success,
+      ).toBe(true);
+    for (const step of [
+      { ...revolve, angle: 361 },
+      {
+        ...revolve,
+        points: [
+          [-1, 0],
+          [10, 0],
+          [10, 30],
+        ],
+      },
+      { ...loft, heights: [0, 0] },
+      { ...loft, heights: [0, Infinity] },
+      { ...loft, heights: [0, 10, 20] },
+      {
+        ...loft,
+        profiles: [
+          { center: [0, 0], diameter: 20 },
+          [
+            [0, 0],
+            [10, 0],
+            [0, 10],
+          ],
+        ],
+      },
+      {
+        ...loft,
+        profiles: [
+          { center: [0, 0], diameter: 20 },
+          { center: [0, 0], diameter: true },
+        ],
+      },
+    ])
+      expect(
+        buildPartSchema.safeParse({ name: "Shape", steps: [step] }).success,
+      ).toBe(false);
+  });
   const step = {
     action: "box",
     name: "Body",

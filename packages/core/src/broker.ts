@@ -13,7 +13,10 @@ import { operationSchemas, writeOperations } from "./tools";
 export interface BrokerOptions {
   adapters: CadAdapter[];
   getSessions: () => CadSession[];
-  approve: (approval: Approval, signal: AbortSignal) => Promise<boolean>;
+  approve: (
+    approval: Approval,
+    signal: AbortSignal,
+  ) => Promise<boolean | { allow: boolean; feedback?: string }>;
   log: (entry: OperationRecord) => void;
 }
 export class ToolBroker {
@@ -28,6 +31,7 @@ export class ToolBroker {
     mode: PermissionMode,
     signal: AbortSignal,
     projectId?: string,
+    expectedUpdateStamp?: number,
   ): Promise<ToolResult> {
     binding = { ...binding };
     const fail = (code: string, message: string): ToolResult => ({
@@ -59,9 +63,15 @@ export class ToolBroker {
       );
     if (
       binding.documentId === "__new__" &&
-      !["list_documents", "create_mounting_plate", "build_part"].includes(
-        operation,
-      )
+      ![
+        "list_documents",
+        "create_mounting_plate",
+        "build_part",
+        "list_project_parts",
+        "open_project_part",
+        "list_checkpoints",
+        "restore_checkpoint",
+      ].includes(operation)
     )
       return fail("DOCUMENT_REQUIRED", "Select an existing document first.");
     if (
@@ -94,8 +104,17 @@ export class ToolBroker {
             },
             signal,
           );
-          if (!approved || signal.aborted)
-            return fail("DECLINED", "CAD operation was declined or cancelled.");
+          const allow =
+            typeof approved === "boolean" ? approved : approved.allow;
+          if (!allow || signal.aborted)
+            return fail(
+              typeof approved === "object" && approved.feedback
+                ? "CHANGES_REQUESTED"
+                : "DECLINED",
+              typeof approved === "object" && approved.feedback
+                ? `Revise the plan before requesting a new approval: ${approved.feedback}`
+                : "CAD operation was declined or cancelled.",
+            );
         }
       }
       if (signal.aborted)
@@ -106,6 +125,9 @@ export class ToolBroker {
         binding: { ...binding },
         taskId,
         ...(adapter.id === "solidworks" && projectId ? { projectId } : {}),
+        ...(adapter.id === "solidworks" && expectedUpdateStamp !== undefined
+          ? { expectedUpdateStamp }
+          : {}),
       };
       // Do not abort transport after native execution starts: wait for its outcome, then stop subsequent calls.
       const result = await adapter.execute(request, signal);

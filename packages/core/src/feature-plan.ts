@@ -33,6 +33,62 @@ export const featureStep = z.discriminatedUnion("action", [
     .strict(),
   z
     .object({
+      action: z.literal("revolve"),
+      name,
+      points: z
+        .array(point2)
+        .min(3)
+        .max(128)
+        .refine(
+          (points) => points.every((p) => p[0]! >= 0),
+          "Revolve radii must be nonnegative.",
+        ),
+      angle: z.number().finite().positive().max(360),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("loft"),
+      name,
+      profiles: z
+        .array(
+          z.union([
+            z.array(point2).min(3).max(128),
+            z.object({ center: point2, diameter: mm }).strict(),
+          ]),
+        )
+        .min(2)
+        .max(12),
+      heights: z.array(z.number().finite().min(0).max(10000)).min(2).max(12),
+    })
+    .strict()
+    .superRefine((step, ctx) => {
+      if (
+        step.profiles.length !== step.heights.length ||
+        step.heights[0] !== 0 ||
+        step.heights.some((h, i) => i > 0 && h <= step.heights[i - 1]!)
+      )
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "Loft heights must match the profiles, start at zero and strictly increase.",
+        });
+      const first = step.profiles[0];
+      if (
+        !step.profiles.every((p) =>
+          Array.isArray(first)
+            ? Array.isArray(p) && p.length === first.length
+            : !Array.isArray(p),
+        )
+      )
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "Use circles throughout, or polygons with matching vertex counts and consistent ordering.",
+        });
+    }),
+  z
+    .object({
       action: z.literal("hole"),
       name,
       diameter: mm,
