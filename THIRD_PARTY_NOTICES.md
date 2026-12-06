@@ -21,7 +21,13 @@ Runtime dependencies are installed through npm and pinned in package-lock.json. 
 | Playwright                            | Apache-2.0                                             |
 | esbuild / tsx / Prettier              | MIT                                                    |
 | Three.js                              | MIT; full notice in licenses/three.LICENSE             |
+| PDF.js / pdfjs-dist                   | Apache-2.0; licenses/pdfjs-dist.LICENSE                |
+| @napi-rs/canvas                       | MIT; licenses/napi-rs-canvas.LICENSE                   |
+| Cheerio                               | MIT; licenses/cheerio.LICENSE                          |
+| image-size                            | MIT; licenses/image-size.LICENSE                       |
 
 The embedded native model viewer uses Three.js 0.187.0 and its OrbitControls addon. Its upstream MIT notice is preserved in licenses/three.LICENSE and included with the packaged application. It renders native display tessellation; no CAD engine is bundled with it.
+
+Version 0.7 uses PDF.js 6.5.438 and @napi-rs/canvas 1.2.1 to render reference pages, Cheerio 1.2.0 to read public page text/links, and image-size 2.3.0 to inspect raster headers before decode. Their notices are included in licenses and the packaged dependencies retain their own licences. No code from img2cad, Chamfer or AutoGAD was adopted. Downloaded manufacturer files remain local user project references and are not part of this source distribution.
 
 The repository is private by package configuration. The owner has not selected a source-code distribution licence; do not infer an open-source licence from the development tools. Review the dependency notices and any adopted upstream code before public distribution. Installer signing and distribution qualification are not complete.

@@ -8,6 +8,8 @@ Run **Check connections** to fetch sanitized auth state and actual model/reasoni
 
 Before a cloud turn, explicitly enable cloud processing in the project. Its prompt, conversation context and tool results are then sent through Codex to its configured provider. The app defaults each project to disabled. A connected provider may have its own underlying network services/configuration; the app does not inspect private tokens.
 
+Version 0.7 enables official live web search and adds project reference tools independently of CAD binding. Public pages/downloads and image/PDF inspection work through the main-process reference service. Inspected images or rendered pages are native App Server `inputImage/imageUrl` content, not base64 JSON text; they are excluded from app operation logs/history. Their cloud delivery is covered by the project's visible reference-inclusive consent. Shell/file-change/app/plugin/unrelated MCP execution remains disabled or denied. Read-only research needs no CAD plan approval; native STEP import/build/edit still uses the broker review flow. See [reference workflow](reference-workflow.md).
+
 Codex runs with read-only filesystem policy and the application declines command/file-change approvals. CAD writes go through the separate permission-enforcing broker. Unknown server requests fail closed. This is not an OS sandbox for the whole desktop/CAD process. App Server dynamic tools are experimental: regenerate local schemas after upgrading and rerun protocol tests.
 
 `npm run test:codex:live` performs a small model turn with a clearly labelled local connection-check tool. It may consume the user's Codex quota. It never uses user engineering files or claims geometry validation.

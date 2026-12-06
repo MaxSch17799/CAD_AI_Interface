@@ -2,7 +2,7 @@
 
 A local Windows desktop engineering workspace built with Electron, React and TypeScript. Codex and CAD connect through separate adapters. This is an early development version implementing the first proof-of-concept slice of the [project brief](PROJECT_BRIEF.txt), not the completed universal engineering platform.
 
-Version 0.6 fixes Codex discovery when launched from the Windows desktop, explains why Send is unavailable, retains local project drafts, and starts native two-face engineering measurements. It retains the interactive SOLIDWORKS 3D workspace, face/edge picking, planar sketches, dimensions, read-only assembly viewing, reviewable plans and persistent native part recovery. FreeCAD supports the native mounting-plate workflow. Assembly editing, drawings and universal modelling remain open.
+Version 0.7 adds autonomous public reference research/downloads, actual image/PDF vision, a persistent References library with page previews/zoom, calibrated orthographic estimates and reviewed standalone STEP import into native SOLIDWORKS parts. It retains desktop Codex discovery, drafts, native measurements, the interactive 3D workspace, face sketches, review cards and persistent native recovery. Assembly editing and faithful arbitrary photo-to-CAD reconstruction remain open. See [reference workflow](docs/reference-workflow.md) and [research findings](docs/reference-research-2026-12-06.md).
 
 ## Open the installed app
 
@@ -47,6 +47,8 @@ The generated installer is unsigned and has no automatic updater. Build output i
 The reference workflow passed against **FreeCAD 26.3 and real Codex**, including both constrained native models, measured geometry, STEP round trips and checkpoint recovery. See [validation evidence](docs/validation-2026-12-05.md) and [STATUS.md](STATUS.md) for scope and limitations. Unavailable CAD is never represented as a fake connected session. See [local setup](docs/local-setup.md) for the portable installation configured on this machine.
 
 ## Engineering workflow
+
+For a product/reference-based design, ask the agent to research and gather public manufacturer images, drawings or STEP. **References** shows downloaded/attached files, sources and enlarged page previews. Printed dimensions, native measurements and image estimates remain distinct. A standalone STEP can become a reviewed new project-owned native part; original feature history is not recovered. See the [complete reference workflow and limits](docs/reference-workflow.md).
 
 1. Create or select a project. Use its menu to rename or archive it; archived projects can be restored with their history and files.
 2. Click **SOLIDWORKS** or **FreeCAD** on the left. Choose **Create a new part** or the exact open document in the toolbar. The request area repeats the target. An explicit SOLIDWORKS request is blocked while FreeCAD is selected.

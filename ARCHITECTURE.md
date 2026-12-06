@@ -1,6 +1,6 @@
 # Architecture
 
-Version 0.6 uses Electron main/preload/React renderer, one typed application controller, a provider manager boundary, one CAD tool broker, replaceable CAD adapters and SQLite persistence. A lazy-loaded Three.js viewport displays native tessellation. FreeCAD's embedded Python owns native geometry; a Python STA worker owns native SOLIDWORKS modelling, with typed PowerShell/.NET inspection as a runtime fallback. There is no hosted backend.
+Version 0.7 uses Electron main/preload/React renderer, one typed application controller, a provider manager boundary, one CAD tool broker, replaceable CAD adapters and SQLite persistence. A project reference service handles bounded public downloads and image/PDF inspection independently of CAD. A lazy-loaded Three.js viewport displays native tessellation. FreeCAD's embedded Python owns native geometry; a Python STA worker owns native SOLIDWORKS modelling, with typed PowerShell/.NET inspection as a runtime fallback. There is no application-hosted backend; Codex web search is a provider-hosted tool.
 
 ```text
 React renderer -> narrow isolated preload -> validated Electron IPC
@@ -55,7 +55,7 @@ The Codex watchdog uses a monotonic clock, ten minutes of recognised inactivity 
 
 The generated document contains a parameter spreadsheet, metadata on the native Body, constrained rectangle sketch, Pad, dimensionally constrained hole sketch, through-all Pocket and vertical corner Fillet. Expressions preserve edge offsets after length changes. Fillet edges are selected geometrically. Actual final BRep bounds, cylinders/radii/positions/areas, volume, solid validity, native constraints and rebuild states drive validation. STEP is re-imported and checked for valid single-solid volume agreement. These paths and separate-document checkpoint restoration passed live on FreeCAD 26.3, both directly and through Codex. The desktop IPC/controller/broker also passed live geometry validation.
 
-Voice, attachments, manufacturing profiles, unrestricted modelling, assembly editing, drawings, raw LLM loops and third-party plugins remain roadmap items.
+Voice, richer annotations, manufacturing profiles, unrestricted modelling, assembly editing, native drawings, raw LLM loops and third-party plugins remain roadmap items. Project reference attachments/inspection are implemented in 0.7.
 
 ## SOLIDWORKS native modelling and desktop launch
 
@@ -73,7 +73,7 @@ SOLIDWORKS Selection captures GetPersistReference3 bytes and returns an opaque s
 
 The broader feature plan now admits revolved radial polygons about Y and lofts through parallel XY circles or matching polygon sections along Z. The pinned native helper creates editable sketches, offset planes and real features. There are no sweep, guide-curve, end-tangency or assembly tools exposed by this increment.
 
-Actual native body integrity, volume, extreme-point bounds, feature errors and sketch constraints are reported; structural/design intent acceptance and SOLIDWORKS STEP geometric round trips remain open. Failed plans retain partial state and stop; cancellation waits for the current feature and starts no further steps. No forced native interruption or automatic full rollback is promised.
+Actual native body integrity, volume, extreme-point bounds, feature errors and sketch constraints are reported; structural/design intent acceptance remains open. Version 0.7 qualifies a synthetic millimetre STEP round trip, native addition and source-independent reopening; broader neutral import qualification remains open. Failed plans retain partial state and stop; cancellation waits for the current feature and starts no further steps. No forced native interruption or automatic full rollback is promised.
 
 CAD launch IPC accepts only the two supported program enums, discovers installed executables from registration/known roots and refuses a second running instance. The per-user installer creates desktop and Start Menu shortcuts; Vite is development-only.
 
@@ -88,3 +88,11 @@ Part snapshots cache by native document identity/update stamp. At most three sna
 Assembly snapshots transform resolved leaf component bodies into assembly coordinates exactly once, preserving repeated instance labels. Suppressed components are omitted from display; unresolved/lightweight components remain in the structure tree and produce display warnings. No automatic resolving/loading occurs. Assembly face IDs are view-only, cannot be used for native edits, and are not passed as editable agent selections. Component/configuration/path/fixed-state/transforms and existing mate summaries are read-only; assembly-owned revisions and dependency closure are not implemented.
 
 `measure_references` resolves two distinct exact part-face tokens, reads native planar surfaces/normals, and checks configuration/revision again after both reads. It reports the acute angle between support planes; support-plane offset exists only when parallel within 0.000001 degrees. A pure numeric helper normalizes vectors and computes the angle with atan2 of cross magnitude/absolute dot before rounding. This is not minimum distance between trimmed faces or a wall-thickness inference. Curved faces and assembly view IDs are rejected; no checkpoint or CAD mutation occurs.
+
+## Project reference boundary
+
+The main-process reference service is separate from CAD adapters and is available without a document binding. Official Codex live web search discovers sources; strict dynamic tools read pages, download supported files, list/inspect project references and calculate calibrated estimates. HTTP(S) fetch validates public IP/DNS on every redirect and pins the resolved address. Bytes, time, formats, pixel dimensions and reference counts are bounded. Generated asset paths, project ownership and SHA-256 are checked when resolving files. Assets and provenance live under `projects/<UUID>/references`, outside SQLite conversation records.
+
+Cheerio returns bounded text/links/images without page scripts. PDF.js renders selected pages with Canvas and extracts any text layer; image-only pages still produce vision input. File content and dimensions are checked before image decode. `view_reference` supplies a hash-derived view identity including source/page/size/crop; calibration uses the displayed pixel frame and an attributed known length, rejects perspective, and reports `calibrated_estimate`. No automatic trace or original feature-history inference is implemented.
+
+Transient tool images become verified App Server `inputImage/imageUrl` items; they are removed from JSON text and never placed in app tool history/logs. Renderer preview uses named project/asset/page IPC and bounded data PNGs, with no arbitrary local path. Cloud consent still gates every agent turn. Native `import_reference_step` remains a broker write with explicit `__new__` intent, project asset-ID resolution again in Python, conservative standalone-product/single-valid-solid checks, independent import, preference restoration, native save and checkpoint. The original source is preserved; native additions can be parametrically edited.

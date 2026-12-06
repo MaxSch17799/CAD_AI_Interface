@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0 - 2026-12-06
+
+- Enabled official Codex live web search and project reference tools independently of CAD binding. The agent can find/read public sources, download supported images/PDF/STEP and inspect actual image or rendered drawing pages before asking the user to gather files.
+- Added a persistent References library, local file attachment, source links, PDF page/text previews and expanded zoom view. Sources, hashes and immutable generated asset IDs remain project scoped.
+- Delivered transient native App Server image content rather than base64 JSON text. Added PDF.js/Canvas, scanned-page rendering, bounded crops and decoded-pixel checks; cloud consent gates agent inspection.
+- Added attributed known-scale orthographic pixel estimates with exact view/crop identity and explicit estimate status. Perspective measurements are rejected; printed dimensions and native measurements remain distinct.
+- Added reviewed standalone single-solid STEP reference import to a new independent project-owned SLDPRT, with Interconnect preference restoration, native checks/save/checkpoint and original source preservation. Original parametric history and assembly editing are not reconstructed.
+- Added live autonomous Peli research, blind Codex image perception, native STEP/addition/source-free reopen, failure restoration and real desktop reference acceptance runners; documented upstream research and remaining reconstruction limits.
+
 ## 0.6.0 - 2026-12-06
 
 - Fixed disabled Send after desktop launch: resolve the installed native Codex executable without requiring VS Code's terminal PATH additions. Keep explicit executable overrides and unmodified managed authentication; show the resolved binary in Connections.
