@@ -11,6 +11,10 @@ const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.CAD_COPILOT_DATA_DIR;
 delete env.CAD_COPILOT_TEST_DIR;
+for (const key of Object.keys(env))
+  if (key.toLowerCase() === "path") delete env[key];
+env.PATH =
+  join(process.env.SystemRoot, "System32") + ";" + process.env.SystemRoot;
 // Explicit local acceptance runner: use saved settings without altering consent or projects.
 const app = await electron.launch({
   executablePath: executable,
@@ -34,7 +38,7 @@ try {
     ),
   };
   if (
-    summary.version !== "0.5.0" ||
+    summary.version !== "0.6.0" ||
     !summary.visible ||
     !summary.providerReady ||
     summary.sessions.some((s) => !s.ready)
@@ -49,7 +53,7 @@ try {
     JSON.stringify({ passed: true, ...summary }, null, 2),
   );
   console.log(
-    "PASS: installed 0.5.0 opens visibly with saved Codex, FreeCAD and SOLIDWORKS connections; project consent unchanged.",
+    "PASS: installed 0.6.0 opens visibly with saved Codex, FreeCAD and SOLIDWORKS connections; project consent unchanged.",
   );
 } finally {
   await app.close();

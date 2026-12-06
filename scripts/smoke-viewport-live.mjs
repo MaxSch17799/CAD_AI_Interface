@@ -48,7 +48,36 @@ try {
   });
   const box = await canvas.boundingBox();
   assert.ok(box);
+  await page
+    .getByRole("button", { name: "Measure faces", exact: true })
+    .click();
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.getByLabel("Native plane measurement")).toContainText(
+    "Select a second planar face",
+    { timeout: 60000 },
+  );
+  await page.getByRole("button", { name: "Right", exact: true }).click();
+  const sideBox = await canvas.boundingBox();
+  await page.mouse.click(
+    sideBox.x + sideBox.width / 2,
+    sideBox.y + sideBox.height / 2,
+  );
+  await expect(page.getByLabel("Native plane measurement")).toContainText(
+    "90.0000°",
+    { timeout: 60000 },
+  );
+  await expect(page.getByLabel("Native plane measurement")).toContainText(
+    "planes intersect",
+  );
+  await page
+    .getByRole("button", { name: "Measure faces", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Top", exact: true }).click();
+  const topBox = await canvas.boundingBox();
+  await page.mouse.click(
+    topBox.x + topBox.width / 2,
+    topBox.y + topBox.height / 2,
+  );
   await page
     .getByRole("button", { name: "Sketch on face", exact: true })
     .waitFor();
@@ -197,6 +226,7 @@ try {
         realDesktop: true,
         realWebGL: true,
         realSolidworks: true,
+        nativePlaneMeasurementUi: true,
         drawnDiameter: drawn,
         feature,
         aiSelectedFace,

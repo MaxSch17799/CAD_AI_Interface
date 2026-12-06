@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 - 2026-12-06
+
+- Fixed disabled Send after desktop launch: resolve the installed native Codex executable without requiring VS Code's terminal PATH additions. Keep explicit executable overrides and unmodified managed authentication; show the resolved binary in Connections.
+- Added shared prompt readiness rules, visible disabled reasons and Retry AI connection / Connection details / AI settings controls. Reprobe provider settings changes and reject stale provider probe results.
+- Added local per-project unsent draft persistence and restore after a preflight submission error.
+- Started engineering measurement interaction: select two exact planar part faces for native support-plane angle and parallel offset. Reject stale/curved/assembly references; distinguish plane offset from minimum face distance or inferred wall thickness.
+- Added clean-PATH executable/readiness regression tests, native plane measurements and underside-cut qualification; retained native sketch/edge/assembly acceptance workflows.
+
 ## 0.5.0 - 2026-12-06
 
 - Added an embedded SOLIDWORKS native 3D viewport with orbit/pan/zoom, fit/standard views, local body hide/isolate, face/edge highlights and native feature ownership labels. Model focus and conversation views share the same engineering project.

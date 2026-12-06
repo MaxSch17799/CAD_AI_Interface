@@ -1,6 +1,6 @@
 # Architecture
 
-Version 0.5 uses Electron main/preload/React renderer, one typed application controller, a provider manager boundary, one CAD tool broker, replaceable CAD adapters and SQLite persistence. A lazy-loaded Three.js viewport displays native tessellation. FreeCAD's embedded Python owns native geometry; a Python STA worker owns native SOLIDWORKS modelling, with typed PowerShell/.NET inspection as a runtime fallback. There is no hosted backend.
+Version 0.6 uses Electron main/preload/React renderer, one typed application controller, a provider manager boundary, one CAD tool broker, replaceable CAD adapters and SQLite persistence. A lazy-loaded Three.js viewport displays native tessellation. FreeCAD's embedded Python owns native geometry; a Python STA worker owns native SOLIDWORKS modelling, with typed PowerShell/.NET inspection as a runtime fallback. There is no hosted backend.
 
 ```text
 React renderer -> narrow isolated preload -> validated Electron IPC
@@ -26,6 +26,10 @@ Each task captures a session/document binding before work starts. UI target chan
 ## Agent independence
 
 `AiProvider` consumes neutral project context and tool definitions. `CadAdapter` receives structured operations without knowing which agent requested them. Codex uses the official App Server; no raw model agent loop is duplicated. Experimental dynamic tool names/schemas are checked against the installed generated protocol. The official MCP SDK gateway is transport-independent and calls the same broker callback; its in-memory protocol test runs without a CAD application. A separately launched stdio gateway/Claude configuration is not shipped yet.
+
+On Windows the default Codex command resolves an absolute installed native executable from PATH, the user's native local bin, known official npm package layouts or the newest installed official OpenAI VS Code/Insiders extension. It does not search the project, invoke command wrappers through a shell or open authentication files. An explicit configured path/command bypasses discovery. Resolution happens on connection, so extension updates do not leave a persisted stale path. Diagnostics reports the binary actually used. Settings changes invalidate the old provider status and reprobe; an older concurrent probe cannot replace the new provider result.
+
+The renderer and main process share prompt readiness rules for consent, provider availability, archived state, target mismatch and empty text. The composer exposes the blocking reason with connection recovery controls. Its local-only drafts use per-project renderer storage; they are outside neutral project/AI context until submitted. A preflight rejection restores the text. CAD readiness and AI availability remain separate.
 
 ## Security boundaries
 
@@ -82,3 +86,5 @@ Part snapshots cache by native document identity/update stamp. At most three sna
 `sketch_face` rechecks an exact current persistent face reference and project ownership, checkpoints, rejects curved supports or an existing native sketch, and converts the server-owned face frame through the actual native ModelToSketchTransform. It creates a constrained circle/rectangle, a blind add/cut feature, rebuilds and performs native integrity/constraint checks. Native sketch orientation determines add/cut direction. The preview supplies no arbitrary transforms or executable code. Standard main-process review, stale-plan checks, write serialization and unknown-outcome locks remain in force.
 
 Assembly snapshots transform resolved leaf component bodies into assembly coordinates exactly once, preserving repeated instance labels. Suppressed components are omitted from display; unresolved/lightweight components remain in the structure tree and produce display warnings. No automatic resolving/loading occurs. Assembly face IDs are view-only, cannot be used for native edits, and are not passed as editable agent selections. Component/configuration/path/fixed-state/transforms and existing mate summaries are read-only; assembly-owned revisions and dependency closure are not implemented.
+
+`measure_references` resolves two distinct exact part-face tokens, reads native planar surfaces/normals, and checks configuration/revision again after both reads. It reports the acute angle between support planes; support-plane offset exists only when parallel within 0.000001 degrees. A pure numeric helper normalizes vectors and computes the angle with atan2 of cross magnitude/absolute dot before rounding. This is not minimum distance between trimmed faces or a wall-thickness inference. Curved faces and assembly view IDs are rejected; no checkpoint or CAD mutation occurs.

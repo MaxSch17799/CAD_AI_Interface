@@ -10,6 +10,12 @@ const env = {
   CAD_COPILOT_DATA_DIR: mkdtempSync(join(tmpdir(), "cad-plan-chat-live-")),
 };
 delete env.ELECTRON_RUN_AS_NODE;
+if (process.env.CAD_COPILOT_MINIMAL_PATH === "1") {
+  for (const key of Object.keys(env))
+    if (key.toLowerCase() === "path") delete env[key];
+  env.PATH =
+    join(process.env.SystemRoot, "System32") + ";" + process.env.SystemRoot;
+}
 const app = await electron.launch({
   executablePath: process.env.CAD_COPILOT_PACKAGED_EXE || electronPath,
   args: process.env.CAD_COPILOT_PACKAGED_EXE ? [] : ["."],
@@ -41,7 +47,9 @@ try {
   await instruction.fill(
     "Create a simple 20 x 20 x 10 mm block in a new SOLIDWORKS part, with R1 outer edges. Propose the exact native feature plan using the app review buttons before creating anything.",
   );
-  await instruction.press("Enter");
+  await page
+    .getByRole("button", { name: "Send instruction", exact: true })
+    .click();
   const pending = async (previous) => {
     const start = Date.now();
     while (Date.now() - start < 300000) {
@@ -107,6 +115,9 @@ try {
   assert.equal(data.validation.passed, true);
   assert.deepEqual(data.massProperties.bounding_box_mm.size_mm, [30, 20, 10]);
   await page
+    .locator(".cad-canvas-host[data-snapshot]")
+    .waitFor({ timeout: 180000 });
+  await page
     .getByRole("button", { name: "Refresh saved parts", exact: true })
     .click();
   await page.locator(".project-native-files .checkpoint").first().waitFor();
@@ -120,6 +131,7 @@ try {
         realCodex: true,
         realDesktop: true,
         realSolidworks: true,
+        minimalDesktopPath: process.env.CAD_COPILOT_MINIMAL_PATH === "1",
         proposalWithoutWrites: true,
         changesBeforeExecution: true,
         exactlyOneBuild: true,

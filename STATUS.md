@@ -1,6 +1,6 @@
 # Project status - 6 December 2026
 
-Version 0.5.0 adds an embedded native SOLIDWORKS 3D workspace, exact face/edge selection, planar sketch add/cut, driving length controls and read-only assembly viewing. Steps one/two (persistent native parts and practical independent-part editing) are retained; broader visual modelling and assembly workspace implementation are now underway. This is a working development increment, not the complete universal engineering platform in PROJECT_BRIEF.txt.
+Version 0.6.0 fixes disabled Send after desktop launch through native Codex discovery, exposes the blocking reason/recovery controls, retains unsent project drafts and starts native two-planar-face engineering measurements. The 0.5 native 3D/face-sketch/assembly inspection workspace is retained and regression checked. This is a working development increment, not the complete universal engineering platform in PROJECT_BRIEF.txt.
 
 ## Implemented
 
@@ -22,14 +22,17 @@ Version 0.5.0 adds an embedded native SOLIDWORKS 3D workspace, exact face/edge s
 - Read-only native assembly display with transformed repeated component instances, component/configuration/fixed-state tree and existing mate summaries. No assembly creation/movement/mate editing is exposed.
 - Bounded and validated local mesh data, GPU cleanup and lazy-loaded viewer. Mesh buffers are excluded from persisted tool results/logs and agent discovery.
 - Per-user installer with desktop/Start Menu shortcuts, CAD launch buttons and GitHub origin/main.
+- Windows Codex native executable discovery independent of terminal PATH, visible resolved binary, separate AI/CAD readiness, explicit Send blockers and retry/settings actions. Explicit executable overrides are retained.
+- Local per-project draft persistence, restoration after submission preflight errors, and provider reprobe after executable changes.
+- Read-only native acute support-plane angle and parallel offset measurements between two exact planar part faces. No minimum face-distance or wall-thickness inference; curved/assembly picks remain unsupported.
 
 ## Verification
 
 | Check                               | Result and scope                                                                                                                                                                       |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | TypeScript / production build       | Passed                                                                                                                                                                                 |
-| TypeScript tests                    | 36 passed across ten files, including exact review/watchdog, mesh limits/redaction, selected-geometry context and strict face-feature boundaries                                       |
-| Python tests                        | 12 FreeCAD policy/HTTP tests and five SOLIDWORKS asset repository tests passed                                                                                                         |
+| TypeScript tests                    | 39 passed across eleven files, including Windows executable discovery, independent Send blockers, exact review/watchdog, mesh limits/redaction and strict geometry boundaries          |
+| Python tests                        | 12 FreeCAD policy/HTTP tests and nine SOLIDWORKS asset/analytic plane tests passed                                                                                                     |
 | Desktop UI                          | Real Electron startup/security/theme/stream, project lifecycle/safe Markdown and review/keyboard/activity fixtures passed                                                              |
 | Real Codex + desktop + SOLIDWORKS   | Stored proposal without writes, request changes, one approval, exactly one revised 30 x 20 x 10 mm R1 block build and saved-parts library passed                                       |
 | Native project lifecycle            | Unsaved 25 mm checkpoint, 30 mm save/revision, worker restart/open, persistent restore/original preservation, stale-plan rejection and independently imported 35 mm edit passed        |
@@ -40,11 +43,13 @@ Version 0.5.0 adds an embedded native SOLIDWORKS 3D workspace, exact face/edge s
 | Real desktop + native + Codex pick  | Actual WebGL canvas face click, mouse-drawn/numeric circle, review before write, native pocket/auto-refresh/dimensions; Codex used selected face for an approved native boss           |
 | Assembly workspace                  | Two instances of one native part, one fixed and one rotated/translated; render bounds matched independent native bounds; desktop view/tree passed with no modelling writes             |
 | Prior qualified reference workflows | Real FreeCAD 100/120 mm plates with STEP round trips; real SOLIDWORKS 44-step cylindrical-pip dice with native checks. Not rerun in full for 0.5                                       |
-| Packaging                           | 0.5 NSIS upgrade exited zero; packaged real WebGL/native face editing and assembly inspection, installed startup/connections, source integrity and desktop/Start Menu shortcuts passed |
+| Packaging                           | 0.6 NSIS upgrade exited zero; clean-PATH packaged real Codex/new model, WebGL/native measurement/face editing and assembly inspection passed; installed startup and integrity verified |
 
 The actual Beetle body turn stopped at the former app-level ten-minute wall limit; no body build was recorded and no request was replayed. A later test separately hit the account usage limit. The corrected review flow passed after quota returned. Simulated twenty-minute CAD/approval waits verify watchdog behavior; this is not a twenty-minute real model run. See docs/validation-2026-12-06.md and the prior validation report.
 
 All three existing project database records and saved preferences matched the pre-0.5 backup exactly after installed startup and diagnostics. The complete 0.4 project lifecycle/recovery/shape qualifications above are retained evidence; the new 0.5 native view/face/assembly workflows were tested directly and in the packaged desktop. See docs/validation-0.5-2026-12-06.md.
+
+The 0.6 upgrade preserved all four current project rows/preferences exactly before restoring the selected target. The actual desktop-launched app then showed Send enabled for the restored, unsent Test_02 draft. Clean-PATH real Codex/native new-model approval, packaged viewport plane measurement/face cut, direct underside cut/edge finishing and read-only assembly regressions passed. See docs/validation-0.6-2026-12-06.md. Full assemblies remain read-only; step five starts with native planar measurement rather than manufacturing analysis.
 
 ## Machine setup and use
 

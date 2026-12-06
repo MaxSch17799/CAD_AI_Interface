@@ -15,12 +15,13 @@ The complete requested scope is preserved in PROJECT_BRIEF.txt. Each phase must 
 
 Priority is reliable project-bound native modelling and recovery across FreeCAD and SOLIDWORKS, including Connected/Maker compatibility. Broad features must not be labelled complete until their native implementation and acceptance checks pass.
 
-## Current implementation priorities (0.5)
+## Current implementation priorities (0.6)
 
 1. **Create/edit/save/reopen and recovery:** implemented for SOLIDWORKS project working parts, persisted hashed snapshots, immutable revisions and separate-copy restore. Native lifecycle/restart/disk-reopen acceptance passed. Next: crash reconciliation/retention, dependency closures and stronger multi-process coordination. FreeCAD snapshot registration remains bridge-session-local.
 2. **Practical existing-part editing:** standalone SLDPRT import into an independent working copy, original preservation, native dimension edits and exact captured edge selectors are implemented and tested live. Version 0.5 adds in-app face/edge picks and verified selected-face chat context. Next: external-reference copying and broader close/destroy/configuration races. Arbitrary in-place external-file editing remains excluded.
 3. **Broader modelling and visual editing:** revolved profiles/simple lofts are retained; 0.5 adds the actual native 3D workspace, planar circle/rectangle face sketches, blind add/cut, exact edge finishing and driving-length controls. Native and real desktop/Codex-selected-face acceptance passed. Next: arbitrary constrained sketch profiles, sweeps, mirrors, circular patterns and spherical cuts, each with native acceptance. Explicit multi-body face-feature scope is required before lifting the single-solid restriction.
 4. **Assembly engineering workspace:** native read-only transformed component display, repeated-instance identity, component/configuration/fixed-state tree and mate summaries are implemented. The next increment is project-owned component insertion, explicit datum/reference selection, fixed base and real coincident/concentric/distance mates, followed by dependency-aware save/reopen/recovery. See the [component/mate/dependency plan](docs/assemblies.md).
+5. **Engineering interaction:** 0.6 starts native two-planar-face angle/offset measurement, adds explicit Send readiness/recovery and fixes desktop Codex discovery. Local per-project drafts survive restart and preflight failures. Next: broader native measurement types, sketch constraints/design intent editing, feature selection/parameter presentation and dependency-aware assembly editing. Manufacturing/strength conclusions require their own tools and checks.
 
 Approval buttons, draft-safe Enter/Shift+Enter, animated observable activity and the provider watchdog correction are included in 0.4.
 
