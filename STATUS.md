@@ -60,7 +60,7 @@ The 0.6 upgrade preserved all four current project rows/preferences exactly befo
 
 The 0.7 upgrade preserved all four project records/history/consent and saved preferences byte-for-byte against the pre-upgrade SQLite backup. The official public Peli Air 2024 catalogue was added to Test_02's References without altering its conversation or CAD model. Live Codex independently found/downloaded/inspected this source in a separate empty test project; no gated Peli CAD agreement was accepted. Native STEP round trip, source-independent reopen, native addition, failure preference restoration and packaged broker approval/view passed. See docs/validation-0.7-2026-12-06.md.
 
-The normal desktop-launched app was left open on Test_02 with SOLIDWORKS/new-part rebound to the restarted session and catalogue page 5 visible. The final preservation check allowed only that binding/update timestamp change; history, consent, settings and other project data remained unchanged. No Peli modelling request was replayed.
+The normal desktop-launched app was left open on Test_02 with SOLIDWORKS/new-part rebound to the restarted session and catalogue page 5 visible. The final preservation check passed allowing only that binding/update timestamp and the normal provider thread-ID reset on rebind; conversation messages, consent, settings and other project data remained unchanged. No Peli modelling request was replayed.
 
 FreeCAD 26.3 official hash-verified portable installation and configured addon/token are available. SOLIDWORKS 2025 Student revision 33.3.0 has a configured part template and separate per-user Python/pywin32 runtime. Native engines are not bundled. Default project cloud consent is false.
 
