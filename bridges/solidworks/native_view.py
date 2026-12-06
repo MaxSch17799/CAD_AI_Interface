@@ -8,6 +8,7 @@ import uuid
 import pythoncom
 from win32com.client import VARIANT
 from solidworks_mcp import binding
+from plane_measurement import measure_planes
 
 def dot(a,b):return sum(x*y for x,y in zip(a,b))
 def cross(a,b):return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
@@ -61,6 +62,21 @@ class NativeView:
     def inspect(self,model,document_id,reference):
         entity,record=self.resolve(model,reference)
         return dict(documentId=document_id,reference=reference,updateStamp=record['stamp'],snapshotId=record['snapshot'],topology=record['kind'],**record['metadata'])
+
+    def measure(self,model,document_id,args):
+        first,second=args['first'],args['second']
+        self.require(first!=second,'DIFFERENT_FACES_REQUIRED','Select two different native planar faces.')
+        planes=[]
+        for reference in (first,second):
+            entity,record=self.resolve(model,reference,'face')
+            face=binding.wrap(entity,self.s._mod.IFace2)
+            surface=binding.wrap(face.GetSurface(),self.s._mod.ISurface)
+            self.require(surface.IsPlane(),'PLANAR_FACE_REQUIRED','Plane measurement requires two native planar faces.')
+            planes.append((list(face.Normal),[float(v)*1000 for v in surface.PlaneParams[3:6]]))
+        result=measure_planes(*planes[0],*planes[1])
+        # Reject a configuration/rebuild that changed while either plane was read.
+        self.resolve(model,first,'face');self.resolve(model,second,'face')
+        return dict(documentId=document_id,firstReference=first,secondReference=second,updateStamp=record['stamp'],configuration=record['configuration'],readOnly=True,**result)
 
     def frame(self,face,positions):
         surface=binding.wrap(face.GetSurface(),self.s._mod.ISurface)

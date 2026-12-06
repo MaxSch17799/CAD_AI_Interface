@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { RunWatchdog } from "./watchdog";
+import { resolveCodexExecutable } from "./codex-executable";
 import type {
   AiProvider,
   AgentRequest,
@@ -25,7 +26,7 @@ export class AppServer extends EventEmitter {
   >();
   onRequest?: (method: string, params: Obj) => Promise<Obj>;
   constructor(
-    executable: string,
+    readonly executable: string,
     private timeout = 30000,
   ) {
     super();
@@ -57,7 +58,7 @@ export class AppServer extends EventEmitter {
       clientInfo: {
         name: "cad_copilot",
         title: "CAD Copilot",
-        version: "0.5.0",
+        version: "0.6.0",
       },
       capabilities: { experimentalApi: true },
     });
@@ -193,7 +194,7 @@ export class CodexProvider implements AiProvider {
   ) {}
   private connect() {
     return new AppServer(
-      this.options.executable || "codex",
+      resolveCodexExecutable(this.options.executable),
       this.options.timeoutMs ?? 30000,
     );
   }
@@ -217,6 +218,7 @@ export class CodexProvider implements AiProvider {
     let server: AppServer | undefined;
     try {
       server = this.connect();
+      result.executable = server.executable;
       await server.initialize();
       result.installed = true;
       result.connected = true;

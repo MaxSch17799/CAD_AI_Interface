@@ -13,6 +13,7 @@ import type {
 const supported = new Set([
   "get_viewport",
   "inspect_reference",
+  "measure_references",
   "sketch_face",
   "get_assembly_structure",
   "list_documents",

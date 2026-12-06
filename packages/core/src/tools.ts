@@ -46,6 +46,13 @@ export const operationSchemas = {
   inspect_reference: z
     .object({ reference: z.string().regex(/^(face|edge):[0-9a-f]{32}$/) })
     .strict(),
+  measure_references: z
+    .object({
+      first: z.string().regex(/^face:[0-9a-f]{32}$/),
+      second: z.string().regex(/^face:[0-9a-f]{32}$/),
+    })
+    .strict()
+    .refine((a) => a.first !== a.second, "Select two different native faces."),
   get_assembly_structure: z.object({}).strict(),
   sketch_face: z
     .object({
@@ -145,6 +152,8 @@ const descriptions: Record<Operation, string> = {
     "Read a bounded local display mesh mapped to native faces/edges. Display tessellation is not manufacturing geometry.",
   inspect_reference:
     "Inspect an exact native face or edge captured in the in-app 3D view. Tokens are bound to that document and geometry revision. Returns native area/length and a planar face frame in millimetres. Rejects stale picks.",
+  measure_references:
+    "Read the acute angle between two exact selected native planar faces of the same part. If their support planes are parallel within the reported tolerance, return their support-plane offset in millimetres. This is not minimum distance between bounded faces or inferred wall thickness. Rejects curved faces, assembly view IDs and stale references. No CAD changes.",
   sketch_face:
     "Create a fully defined circle or rectangle on an exact selected planar face of a project-owned SOLIDWORKS part, then add or cut material by a blind positive depth. Use the reference returned by in-app selection. Profile coordinates are millimetres in that face's returned frame: origin + u*x + v*y. The worker resolves the exact face and actual sketch transform; it checkpoints before changes and validates after rebuild. The selected face must still be unchanged. Unsupported on curved faces or assembly components. Changes remain unsaved until working-save.",
   get_assembly_structure:

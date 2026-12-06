@@ -102,6 +102,14 @@ export function CadModelView({
   interaction.current = { selected, selectMode, sketching, profile, hidden };
   const generation = useRef(0);
   const reading = useRef(false);
+  const [measuring, setMeasuring] = useState(false);
+  const [measurementPicks, setMeasurementPicks] = useState<ViewFace[]>([]);
+  const [measurement, setMeasurement] = useState<{
+    angleDegrees: number;
+    parallel: boolean;
+    separationMm?: number;
+    angularToleranceDegrees: number;
+  }>();
   async function refresh() {
     if (!enabled || latest.current.busy || reading.current) return;
     reading.current = true;
@@ -121,6 +129,8 @@ export function CadModelView({
           setSelected(undefined);
           setSketching(false);
           setHidden([]);
+          setMeasurementPicks([]);
+          setMeasurement(undefined);
         }
         return data;
       });
@@ -130,6 +140,8 @@ export function CadModelView({
         setMesh(undefined);
         setSelected(undefined);
         setSketching(false);
+        setMeasurementPicks([]);
+        setMeasurement(undefined);
       }
     } finally {
       reading.current = false;
@@ -142,6 +154,9 @@ export function CadModelView({
     setSelected(undefined);
     setSketching(false);
     setDimensions([]);
+    setMeasuring(false);
+    setMeasurementPicks([]);
+    setMeasurement(undefined);
     setError("");
     previousTrigger.current = undefined;
     return () => {
@@ -157,10 +172,13 @@ export function CadModelView({
   }, [target, refreshKey, busy, enabled]);
   async function pick(value: Pick | undefined) {
     if (latest.current.busy) return;
+    setError("");
     setSelecting(true);
     setSelected(value);
     setSketching(false);
     if (!value) {
+      setMeasurementPicks([]);
+      setMeasurement(undefined);
       await clearSelection();
       setSelecting(false);
       return;
@@ -178,6 +196,36 @@ export function CadModelView({
         throw new Error(
           r.error?.message ?? "The native selection is unavailable.",
         );
+      }
+      if (measuring) {
+        if (value.kind !== "face" || !value.item.frame)
+          throw new Error(
+            "Pick two native planar faces to measure their support planes.",
+          );
+        if (
+          measurementPicks.length === 1 &&
+          measurementPicks[0]?.id === value.item.id
+        )
+          throw new Error(
+            "Pick a different planar face for the second measurement reference.",
+          );
+        const pair =
+          measurementPicks.length === 1
+            ? [measurementPicks[0]!, value.item]
+            : [value.item];
+        setMeasurementPicks(pair);
+        setMeasurement(undefined);
+        if (pair.length === 2) {
+          const result = await latest.current.run("measure_references", {
+            first: pair[0]!.id,
+            second: pair[1]!.id,
+          });
+          if (!result.ok)
+            throw new Error(
+              result.error?.message ?? "Native plane measurement failed.",
+            );
+          setMeasurement(result.data as NonNullable<typeof measurement>);
+        }
       }
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
@@ -497,10 +545,18 @@ export function CadModelView({
     for (const object of rt.root.children) {
       const item = object as THREE.Mesh,
         chosen = item.userData.item?.id === selected?.item.id;
+      const firstMeasured =
+        measuring && measurementPicks[0]?.id === item.userData.item?.id;
       item.visible = !hidden.includes(item.userData.item?.bodyId);
       const mat = item.material as THREE.MeshStandardMaterial;
       mat.color?.setHex(
-        chosen ? 0x439c87 : item.userData.kind === "face" ? 0x9caec0 : 0x243546,
+        chosen
+          ? 0x439c87
+          : firstMeasured
+            ? 0xd7ac61
+            : item.userData.kind === "face"
+              ? 0x9caec0
+              : 0x243546,
       );
       if (item.userData.kind === "face")
         mat.emissive?.setHex(chosen ? 0x0d493b : 0);
@@ -508,7 +564,7 @@ export function CadModelView({
     rt.controls.enableRotate = !sketching;
     rt.renderer.domElement.style.cursor = sketching ? "crosshair" : "grab";
     rt.render();
-  }, [selected, hidden, sketching, mesh]);
+  }, [selected, hidden, sketching, mesh, measuring, measurementPicks]);
   useEffect(() => {
     const rt = runtime.current,
       picked = selected;
@@ -638,6 +694,7 @@ export function CadModelView({
           onClick={() => {
             setSelectMode("face");
             setSketching(false);
+            setMeasuring(false);
           }}
         >
           <MousePointer2 size={12} /> Faces
@@ -647,6 +704,7 @@ export function CadModelView({
           onClick={() => {
             setSelectMode("edge");
             setSketching(false);
+            setMeasuring(false);
           }}
         >
           Edges
@@ -683,6 +741,20 @@ export function CadModelView({
           disabled={!enabled || busy}
         >
           <Ruler size={12} /> Dimensions
+        </button>
+        <button
+          className={measuring ? "active" : ""}
+          disabled={!mesh || busy || selecting || assembly}
+          aria-pressed={measuring}
+          onClick={() => {
+            setMeasuring((v) => !v);
+            setMeasurementPicks([]);
+            setMeasurement(undefined);
+            setSketching(false);
+            setSelectMode("face");
+          }}
+        >
+          <Ruler size={12} /> Measure faces
         </button>
       </div>
       <div className="cad-view-stage">
@@ -798,6 +870,36 @@ export function CadModelView({
       {!!mesh?.warnings.length && (
         <p className="cad-view-warning">{mesh.warnings.join(" ")}</p>
       )}
+      {measuring && (
+        <div
+          className="plane-measurement"
+          aria-label="Native plane measurement"
+        >
+          <strong>
+            {measurementPicks.length < 2
+              ? `Select ${measurementPicks.length ? "a second" : "a first"} planar face`
+              : "Native plane measurement"}
+          </strong>
+          {measurement && (
+            <dl>
+              <dt>Angle between planes</dt>
+              <dd>{measurement.angleDegrees.toFixed(4)}°</dd>
+              <dt>Support-plane offset</dt>
+              <dd>
+                {measurement.parallel
+                  ? `${measurement.separationMm?.toFixed(4)} mm`
+                  : "Unavailable — planes intersect"}
+              </dd>
+            </dl>
+          )}
+          <span>{measurementPicks.map((p) => p.label).join(" ↔ ")}</span>
+          <small>
+            Two planar faces · native geometry · parallel tolerance 0.000001°.
+            Support-plane offset is not minimum face distance or inferred wall
+            thickness.
+          </small>
+        </div>
+      )}
       {selected && (
         <div className="cad-selection-strip">
           <strong>{selected.item.label}</strong>
@@ -811,25 +913,32 @@ export function CadModelView({
             onClick={() => {
               setSelected(undefined);
               setSketching(false);
+              setMeasurementPicks([]);
+              setMeasurement(undefined);
               void clearSelection();
             }}
           >
             Clear
           </button>
-          {face?.frame && canSketch && mesh?.bodies.length === 1 && (
-            <button
-              className="accent"
-              disabled={!editable || busy || selecting}
-              onClick={() => {
-                setProfile({ kind: "circle", center: [0, 0], diameter: 4 });
-                setFeatureName("FaceFeature" + Date.now().toString().slice(-5));
-                setSketching((v) => !v);
-              }}
-            >
-              <Pencil size={12} />
-              {sketching ? "Close sketch preview" : "Sketch on face"}
-            </button>
-          )}
+          {face?.frame &&
+            !measuring &&
+            canSketch &&
+            mesh?.bodies.length === 1 && (
+              <button
+                className="accent"
+                disabled={!editable || busy || selecting}
+                onClick={() => {
+                  setProfile({ kind: "circle", center: [0, 0], diameter: 4 });
+                  setFeatureName(
+                    "FaceFeature" + Date.now().toString().slice(-5),
+                  );
+                  setSketching((v) => !v);
+                }}
+              >
+                <Pencil size={12} />
+                {sketching ? "Close sketch preview" : "Sketch on face"}
+              </button>
+            )}
         </div>
       )}
       {face && !face.frame && (

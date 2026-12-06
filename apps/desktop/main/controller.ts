@@ -28,6 +28,7 @@ import { ProjectStore } from "../../../packages/storage/src";
 import { FreecadAdapter } from "../../../packages/cad-adapters/src/freecad";
 import { SolidworksAdapter } from "../../../packages/cad-adapters/src/solidworks";
 import { CodexProvider } from "../../../packages/ai-providers/src/codex";
+import { promptBlocker } from "../../../packages/core/src/prompt-readiness";
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
   mode: "plan",
@@ -49,7 +50,7 @@ export class Controller {
     sessions: [],
     providers: [],
     platform: process.platform,
-    appVersion: "0.5.0",
+    appVersion: "0.6.0",
     python: "Not probed; FreeCAD uses its own embedded Python.",
     timestamp: "",
   };
@@ -266,15 +267,20 @@ export class Controller {
         "Wait for the current task before refreshing connections.",
       );
     this.progress("Checking local CAD bridges and Codex App Server…");
+    const probingProvider = this.provider;
     const [sessions, provider] = await Promise.all([
       Promise.all(this.adapters.map((a) => a.probe())),
-      this.provider.probe(),
+      probingProvider.probe(),
     ]);
+    const currentProvider =
+      probingProvider === this.provider
+        ? provider
+        : this.diagnostics.providers.find((p) => p.id === this.config.provider);
     this.diagnostics = {
       ...this.diagnostics,
       sessions: sessions.flat(),
       providers: [
-        provider,
+        ...(currentProvider ? [currentProvider] : []),
         {
           id: "claude",
           name: "Claude Code",
@@ -367,9 +373,13 @@ export class Controller {
     if (this.busy) throw new Error("Settings are locked during a task.");
     const next = { ...this.config, ...changes };
     new FreecadAdapter({ url: next.freecadUrl, token: next.freecadToken });
-    if (next.codexPath !== this.config.codexPath) {
+    const providerChanged = next.codexPath !== this.config.codexPath;
+    if (providerChanged) {
       await this.provider.dispose();
       this.provider = new CodexProvider({ executable: next.codexPath });
+      this.diagnostics.providers = this.diagnostics.providers.filter(
+        (p) => p.id !== "codex",
+      );
     }
     this.config = next;
     this.adapters[0] = new FreecadAdapter({
@@ -379,6 +389,18 @@ export class Controller {
     const { freecadToken: _, ...safe } = next;
     this.store.setPreference("settings", safe);
     this.publish();
+    if (providerChanged) {
+      const probingProvider = this.provider;
+      this.progress("Checking the configured Codex executable…");
+      const provider = await probingProvider.probe();
+      if (probingProvider === this.provider) {
+        this.diagnostics.providers = [
+          provider,
+          ...this.diagnostics.providers.filter((p) => p.id !== "codex"),
+        ];
+        this.publish();
+      }
+    }
     return this.snapshot();
   }
   async setCloudAllowed(allowed: boolean) {
@@ -418,18 +440,19 @@ export class Controller {
       throw new Error(
         "This request names SOLIDWORKS, but this project targets FreeCAD. Select SOLIDWORKS before sending; your request has not been run.",
       );
-    if (!p.cloudAllowed)
-      throw new Error(
-        "Enable cloud processing for this project before sending engineering context to Codex.",
-      );
     const binding = p.binding ? { ...p.binding } : undefined;
     const status = this.diagnostics.providers.find(
       (s) => s.id === this.config.provider,
     );
-    if (!status?.authenticated)
-      throw new Error(
-        "Run diagnostics and authenticate the installed Codex CLI first.",
-      );
+    const blocker = promptBlocker({
+      prompt,
+      busy: this.busy,
+      archived: Boolean(p.archivedAt),
+      cloudAllowed: p.cloudAllowed,
+      provider: status,
+      targetMismatch: false,
+    });
+    if (blocker) throw new Error(blocker.reason);
     this.busy = true;
     this.taskProjectId = p.id;
     this.task = {

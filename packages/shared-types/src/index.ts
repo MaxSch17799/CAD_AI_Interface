@@ -7,6 +7,7 @@ export type Operation =
   | "get_selection"
   | "get_viewport"
   | "inspect_reference"
+  | "measure_references"
   | "sketch_face"
   | "get_assembly_structure"
   | "create_mounting_plate"
@@ -156,6 +157,7 @@ export interface ProviderModel {
 export interface ProviderStatus {
   id: string;
   name: string;
+  executable?: string;
   installed: boolean;
   connected: boolean;
   authenticated: boolean;

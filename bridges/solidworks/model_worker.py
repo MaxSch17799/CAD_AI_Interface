@@ -31,7 +31,7 @@ from native_view import NativeView
 OPERATIONS = ['list_documents', 'get_model_state', 'get_selection', 'build_part', 'modify_part',
               'inspect_geometry', 'validate_model', 'save_native', 'export_step',
               'create_checkpoint', 'restore_checkpoint', 'list_project_parts', 'open_project_part',
-              'import_part', 'save_project_part', 'list_checkpoints', 'get_viewport', 'inspect_reference', 'sketch_face', 'get_assembly_structure']
+              'import_part', 'save_project_part', 'list_checkpoints', 'get_viewport', 'inspect_reference', 'measure_references', 'sketch_face', 'get_assembly_structure']
 ACTIONS = {'box', 'cylinder', 'disc', 'profile', 'revolve', 'loft', 'hole', 'pocket', 'fillet', 'chamfer', 'shell', 'dimension', 'linear_pattern'}
 
 def now(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -373,6 +373,7 @@ class Driver:
         require(int(self.documents[document_id].GetType())==1 or operation in ('get_model_state','get_selection','get_viewport','get_assembly_structure'),'PART_WORKFLOW_REQUIRED','Assemblies currently support viewing and native structure inspection. Part modelling, export and checkpoint tools do not apply to an assembly.')
         if operation=='get_viewport':return dict(ok=True,data=self.view.snapshot(self.documents[document_id],document_id))
         if operation=='inspect_reference':return dict(ok=True,data=self.view.inspect(self.documents[document_id],document_id,args['reference']))
+        if operation=='measure_references':return dict(ok=True,data=self.view.measure(self.documents[document_id],document_id,args))
         if operation=='get_assembly_structure':
             model=self.documents[document_id]
             require(int(model.GetType())==2,'ASSEMBLY_REQUIRED','Select an open native assembly to read component instances and mates.')

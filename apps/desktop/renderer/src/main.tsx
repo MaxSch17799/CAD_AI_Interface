@@ -44,6 +44,8 @@ const CadModelView = lazy(() =>
   import("./CadModelView").then((module) => ({ default: module.CadModelView })),
 );
 import { AssemblyStructure } from "./AssemblyStructure";
+import { promptBlocker } from "../../../../packages/core/src/prompt-readiness";
+import { useProjectDraft } from "./useProjectDraft";
 declare global {
   interface Window {
     cadCopilot: DesktopApi;
@@ -256,7 +258,7 @@ function ReviewCard({
 }
 function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot>();
-  const [prompt, setPrompt] = useState("");
+  const [prompt, setPrompt] = useProjectDraft(snapshot?.activeProjectId ?? "");
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
   const [left, setLeft] = useState(true);
@@ -440,6 +442,14 @@ function App() {
   const provider = snapshot.diagnostics.providers.find(
     (p) => p.id === config.provider,
   );
+  const blocker = promptBlocker({
+    prompt,
+    busy: snapshot.busy,
+    archived: Boolean(project.archivedAt),
+    cloudAllowed: project.cloudAllowed,
+    provider,
+    targetMismatch,
+  });
   const model = provider?.models.find((m) => m.id === config.model);
   const latest = snapshot.events.filter((e) => e.type === "progress").at(-1);
   const pendingPlans = (project.cadPlans ?? []).filter(
@@ -464,18 +474,15 @@ function App() {
     if (r) setResult(r);
   };
   const send = async () => {
-    if (
-      !prompt.trim() ||
-      targetMismatch ||
-      project.archivedAt ||
-      snapshot.busy ||
-      !project.cloudAllowed ||
-      !provider?.authenticated
-    )
-      return;
+    if (blocker) return;
     const text = prompt;
     setPrompt("");
-    await act(() => api.send(text));
+    try {
+      await api.send(text);
+    } catch (error) {
+      setPrompt((current) => current || text);
+      setError(error instanceof Error ? error.message : String(error));
+    }
   };
   const refreshFiles = async () => {
     const r = await act(() => api.runTool("list_project_parts", {}));
@@ -1208,13 +1215,8 @@ function App() {
                     <button
                       className="send"
                       aria-label="Send instruction"
-                      disabled={
-                        !prompt.trim() ||
-                        !project.cloudAllowed ||
-                        !provider?.authenticated ||
-                        targetMismatch ||
-                        Boolean(project.archivedAt)
-                      }
+                      disabled={Boolean(blocker)}
+                      title={blocker?.reason ?? "Send instruction"}
                       onClick={send}
                     >
                       <ArrowUp size={19} />
@@ -1222,12 +1224,43 @@ function App() {
                   )}
                 </div>
               </div>
+              <div
+                className={`prompt-readiness ${blocker ? "blocked" : "ready"}`}
+                role="status"
+                aria-live="polite"
+                data-testid="prompt-readiness"
+              >
+                <span>
+                  {blocker?.reason ?? "Ready to send · Codex connected"}
+                </span>
+                {blocker?.action === "connections" && (
+                  <>
+                    <button
+                      disabled={checking || snapshot.busy}
+                      onClick={refresh}
+                    >
+                      Retry AI connection
+                    </button>
+                    <button
+                      onClick={() => {
+                        setRight(true);
+                        setTab("diagnostics");
+                      }}
+                    >
+                      Connection details
+                    </button>
+                    <button onClick={() => setSettings(true)}>
+                      AI settings
+                    </button>
+                  </>
+                )}
+              </div>
               <div className="composer-footer">
                 <span>
                   {snapshot.busy
                     ? "Operation target locked"
                     : cad?.ready
-                      ? `${cad.label} · ${project.binding?.documentId}`
+                      ? `${cad.label} · ${nativeDocument?.name ?? (project.binding?.documentId === "__new__" ? (createsParts ? "New part" : "New mounting plate") : "Choose a document")}`
                       : "No CAD session bound"}
                 </span>
                 <span>Enter to send · Shift + Enter for a new line</span>
@@ -1269,6 +1302,11 @@ function App() {
                         {p.name}
                       </strong>
                       <p>{p.detail}</p>
+                      {p.executable && (
+                        <small className="resolved-executable">
+                          Executable: {p.executable}
+                        </small>
+                      )}
                       <small>{p.models.length} models discovered</small>
                     </div>
                   ))}
@@ -1809,6 +1847,11 @@ function App() {
                 onBlur={(e) => update({ codexPath: e.target.value })}
               />
             </label>
+            <p className="muted small">
+              Keep <code>codex</code> for automatic discovery of an installed
+              native CLI or official OpenAI VS Code extension. An explicit path
+              overrides discovery.
+            </p>
             <label>
               FreeCAD bridge origin
               <input
