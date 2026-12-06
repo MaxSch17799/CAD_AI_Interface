@@ -1,6 +1,6 @@
 # Architecture
 
-Version 0.4 uses Electron main/preload/React renderer, one typed application controller, a provider manager boundary, one CAD tool broker, replaceable CAD adapters and SQLite persistence. FreeCAD's embedded Python owns native geometry; a Python STA worker owns native SOLIDWORKS modelling, with typed PowerShell/.NET inspection as a runtime fallback. There is no hosted backend.
+Version 0.5 uses Electron main/preload/React renderer, one typed application controller, a provider manager boundary, one CAD tool broker, replaceable CAD adapters and SQLite persistence. A lazy-loaded Three.js viewport displays native tessellation. FreeCAD's embedded Python owns native geometry; a Python STA worker owns native SOLIDWORKS modelling, with typed PowerShell/.NET inspection as a runtime fallback. There is no hosted backend.
 
 ```text
 React renderer -> narrow isolated preload -> validated Electron IPC
@@ -41,7 +41,7 @@ Each task captures a session/document binding before work starts. UI target chan
 
 SQLite stores neutral engineering projects/messages/decisions/requirements/operation history and preferences. Credentials are excluded from SQLite. Window bounds are separate local JSON; operation results append to local JSONL. The controller caps stored operation history at 500 and visible activity at 80. The schema currently has one migration level; project naming/rename/archive/restore are persisted in the neutral project payload. Import/export and retention remain future work.
 
-Native FreeCAD snapshots are created before model creation and length changes. Restore opens a separate snapshot copy, preserving the original. Snapshot registrations are currently bridge-session-local; files persist but automatic restart recovery is not implemented. Assemblies/external references are outside the current tool surface.
+Native FreeCAD snapshots are created before model creation and length changes. Restore opens a separate snapshot copy, preserving the original. Snapshot registrations are currently bridge-session-local; files persist but automatic restart recovery is not implemented. Assembly mutation and dependency recovery are outside the current tool surface.
 
 Cancellation aborts pending approvals and blocks subsequent tools. A started native CAD operation is awaited and its result logged; it cannot safely be force-stopped. Transport failures with uncertain outcomes lock further broker writes until application/bridge restart and inspection. No automatic replay. Rollback is explicit and independent.
 
@@ -51,7 +51,7 @@ The Codex watchdog uses a monotonic clock, ten minutes of recognised inactivity 
 
 The generated document contains a parameter spreadsheet, metadata on the native Body, constrained rectangle sketch, Pad, dimensionally constrained hole sketch, through-all Pocket and vertical corner Fillet. Expressions preserve edge offsets after length changes. Fillet edges are selected geometrically. Actual final BRep bounds, cylinders/radii/positions/areas, volume, solid validity, native constraints and rebuild states drive validation. STEP is re-imported and checked for valid single-solid volume agreement. These paths and separate-document checkpoint restoration passed live on FreeCAD 26.3, both directly and through Codex. The desktop IPC/controller/broker also passed live geometry validation.
 
-Voice, attachments, manufacturing profiles, unrestricted modelling, assemblies, drawings, preview, raw LLM loops and third-party plugins remain roadmap items. No empty pretend modules were added for them.
+Voice, attachments, manufacturing profiles, unrestricted modelling, assembly editing, drawings, raw LLM loops and third-party plugins remain roadmap items.
 
 ## SOLIDWORKS native modelling and desktop launch
 
@@ -65,10 +65,20 @@ New part plans require a configured native template and create a native copy che
 
 ProjectFiles stores stable model/asset UUIDs, relative filenames, kind, SHA-256, bytes and revision metadata in an atomically replaced assets.json. Working files retain identity across saves; immutable revisions/checkpoints are hash-verified on recovery. Native copies include unsaved state, and save results are checked before registration. Reopening derives paths only from project-owned assets. Restoring makes a fresh registered working file, preserving the original. Legacy ownership manifests migrate recognised saved parts. Direct native Save remains available. This is persistent file recovery, not an all-or-nothing native crash journal or a cross-process file lease.
 
-SOLIDWORKS Selection captures GetPersistReference3 bytes and returns an opaque server-side edge selector bound to COM document identity and update stamp. Fillet/chamfer resolves exact edge objects through GetObjectByPersistReference3; changed geometry rejects stale selectors. Tokens are session-local and must be recaptured after edits/restart. Face-reference based editing is not yet a general tool.
+SOLIDWORKS Selection captures GetPersistReference3 bytes and returns an opaque server-side edge selector bound to COM document identity and update stamp. The embedded view provides equivalent exact edge picks and planar face references. Fillet/chamfer and face sketch operations resolve exact objects through GetObjectByPersistReference3; changed geometry rejects stale selectors. Tokens are session-local and must be recaptured after edits/restart.
 
 The broader feature plan now admits revolved radial polygons about Y and lofts through parallel XY circles or matching polygon sections along Z. The pinned native helper creates editable sketches, offset planes and real features. There are no sweep, guide-curve, end-tangency or assembly tools exposed by this increment.
 
 Actual native body integrity, volume, extreme-point bounds, feature errors and sketch constraints are reported; structural/design intent acceptance and SOLIDWORKS STEP geometric round trips remain open. Failed plans retain partial state and stop; cancellation waits for the current feature and starts no further steps. No forced native interruption or automatic full rollback is promised.
 
 CAD launch IPC accepts only the two supported program enums, discovers installed executables from registration/known roots and refuses a second running instance. The per-user installer creates desktop and Start Menu shortcuts; Vite is development-only.
+
+## Native viewport and face editing
+
+`get_viewport` reads each final solid body's native face tessellation and trimmed edge curves from the bound SOLIDWORKS document, converting metres to millimetres. Each face is a separate mesh with an opaque native reference. The worker limits snapshots to 50,000 triangles, 2,000 faces, 5,000 edges, 200,000 edge points, 100 bodies and 10 MB. Missing face geometry or exceeded limits fail explicitly; unavailable edge curves produce warnings. The renderer validates finite buffers, counts, bounds, frames and body references before GPU allocation. Display tessellation is not a machining representation.
+
+Part snapshots cache by native document identity/update stamp. At most three snapshots and their references are retained. The renderer discards responses from an old target, disposes GPU resources, and refreshes after app edits or explicit Refresh; it does not continuously poll CAD. Orbit, camera, highlighting, hide/isolate and draft profiles are local view state. Viewport buffers are stripped from broker history/logs and the viewport tool is excluded from agent discovery. Only a verified selected reference and native metadata enter project-enabled cloud context; deselection, failed picks, target switches and modelling invalidate that context.
+
+`sketch_face` rechecks an exact current persistent face reference and project ownership, checkpoints, rejects curved supports or an existing native sketch, and converts the server-owned face frame through the actual native ModelToSketchTransform. It creates a constrained circle/rectangle, a blind add/cut feature, rebuilds and performs native integrity/constraint checks. Native sketch orientation determines add/cut direction. The preview supplies no arbitrary transforms or executable code. Standard main-process review, stale-plan checks, write serialization and unknown-outcome locks remain in force.
+
+Assembly snapshots transform resolved leaf component bodies into assembly coordinates exactly once, preserving repeated instance labels. Suppressed components are omitted from display; unresolved/lightweight components remain in the structure tree and produce display warnings. No automatic resolving/loading occurs. Assembly face IDs are view-only, cannot be used for native edits, and are not passed as editable agent selections. Component/configuration/path/fixed-state/transforms and existing mate summaries are read-only; assembly-owned revisions and dependency closure are not implemented.

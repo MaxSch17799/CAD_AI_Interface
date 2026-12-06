@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 - 2026-12-06
+
+- Added an embedded SOLIDWORKS native 3D viewport with orbit/pan/zoom, fit/standard views, local body hide/isolate, face/edge highlights and native feature ownership labels. Model focus and conversation views share the same engineering project.
+- Added exact revision/configuration-bound face/edge picks, verified selected-face context for Codex, and stale-pick rejection. Native display mesh buffers remain local and are excluded from persisted tool results and agent discovery.
+- Added circle/rectangle sketch previews on planar faces, mouse drawing and numeric dimensions, and approved native blind add/cut features with constrained sketches, checkpoints and rebuild/integrity checks. Face features currently require a project-owned single-solid part.
+- Added in-app driving-length edits and exact picked-edge fillet/chamfer review controls.
+- Started the assembly workspace: native transformed component geometry, repeated instance identity, component/configuration/fixed-state tree and existing mate summaries. Viewing/inspection is read-only; assembly creation, movement, mates and dependency-aware recovery remain open.
+- Added bounded mesh validation, GPU cleanup, lazy-loaded Three.js with MIT notices, real native/WebGL/AI-selected-face acceptance runners and assembly instance-transform checks.
+
 ## 0.4.0 - 2026-12-06
 
 - Stored immutable CAD plans with Approve, Decline and Request changes controls. Approval executes the exact reviewed arguments once; typed approval also resolves a pending concrete plan. Existing-document plans capture a native geometry update stamp and reject changed geometry.

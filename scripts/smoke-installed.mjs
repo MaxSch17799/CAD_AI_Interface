@@ -34,7 +34,7 @@ try {
     ),
   };
   if (
-    summary.version !== "0.4.0" ||
+    summary.version !== "0.5.0" ||
     !summary.visible ||
     !summary.providerReady ||
     summary.sessions.some((s) => !s.ready)
@@ -49,7 +49,7 @@ try {
     JSON.stringify({ passed: true, ...summary }, null, 2),
   );
   console.log(
-    "PASS: installed 0.4.0 opens visibly with saved Codex, FreeCAD and SOLIDWORKS connections; project consent unchanged.",
+    "PASS: installed 0.5.0 opens visibly with saved Codex, FreeCAD and SOLIDWORKS connections; project consent unchanged.",
   );
 } finally {
   await app.close();
