@@ -266,6 +266,8 @@ export interface OperationRecord {
   operation: Operation;
   binding: CadBinding;
   startedAt: string;
+  completedAt?: string;
+  durationMs?: number;
   result: ToolResult;
 }
 export interface AppSettings {
@@ -302,12 +304,20 @@ export interface AppSnapshot {
   busy: boolean;
   events: AppEvent[];
   approvals: Approval[];
-  task?: { projectId: string; startedAt: string; stopping: boolean };
+  task?: {
+    id: string;
+    projectId: string;
+    kind: "ai" | "cad";
+    operation?: Operation;
+    label: string;
+    startedAt: string;
+    stopping: boolean;
+  };
 }
 export type AppEvent =
   | { type: "snapshot"; snapshot: AppSnapshot }
   | { type: "text"; projectId: string; delta: string }
-  | { type: "progress"; message: string; timestamp: string }
+  | { type: "progress"; message: string; timestamp: string; taskId?: string }
   | { type: "error"; message: string };
 export interface DesktopApi {
   listReferences(projectId: string): Promise<ProjectReference[]>;

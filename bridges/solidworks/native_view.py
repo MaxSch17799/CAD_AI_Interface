@@ -9,6 +9,7 @@ import pythoncom
 from win32com.client import VARIANT
 from solidworks_mcp import binding
 from plane_measurement import measure_planes
+from native_read_budget import native_read_budget
 
 def dot(a,b):return sum(x*y for x,y in zip(a,b))
 def cross(a,b):return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
@@ -92,14 +93,16 @@ class NativeView:
         u=unit([a-dot(preferred,normal)*b for a,b in zip(preferred,normal)])
         return dict(origin=origin,normal=normal,u=u,v=unit(cross(normal,u)))
 
-    def snapshot(self,model,document_id):
-        try:return self._snapshot(model,document_id)
+    def snapshot(self,model,document_id,cancelled=lambda:False,progress=lambda message:None):
+        check=native_read_budget(self.require,cancelled)
+        try:return self._snapshot(model,document_id,check,progress)
         except Exception:
             self.refs={key:row for key,row in self.refs.items() if identity(row['model'])!=identity(model)}
             self.cache.pop(document_id,None)
             raise
 
-    def _snapshot(self,model,document_id):
+    def _snapshot(self,model,document_id,check=lambda:None,progress=lambda message:None):
+        check()
         assembly=int(model.GetType())==2
         self.require(int(model.GetType()) in (1,2),'MODEL_VIEW_REQUIRED','Select a native part or assembly for the 3D view.')
         stamp=int(model.GetUpdateStamp())
@@ -127,11 +130,15 @@ class NativeView:
         else:native=[(body,None,None) for body in binding.wrap(model,self.s._mod.IPartDoc).GetBodies2(0,False) or ()]
         self.require(len(native)<=100,'VIEW_TOO_LARGE','The model exceeds the preview body limit.')
         for bi,(dispatch,component,transform) in enumerate(native):
+            check()
+            progress('Reading native preview body '+str(bi+1)+'/'+str(len(native))+'…')
             body=binding.wrap(dispatch,self.s._mod.IBody2)
             body_id='body:'+str(bi)
             row=dict(id=body_id,label=(component+' / ' if component else '')+(body.Name or 'Solid '+str(bi+1)),faceIds=[],edgeIds=[])
             if component:row['component']=component
             for fi,raw_face in enumerate(body.GetFaces() or ()):
+                check()
+                if fi%10==0:progress('Reading native preview faces: '+str(len(faces))+' complete…')
                 self.require(len(faces)<self.MAX_FACES,'VIEW_TOO_LARGE','The model exceeds the preview face limit.')
                 face=binding.wrap(raw_face,self.s._mod.IFace2)
                 positions=list(face.GetTessTriangles(True) or ())
@@ -158,6 +165,8 @@ class NativeView:
                 if len(normals)==len(positions) and all(math.isfinite(float(v)) for v in normals):mesh['normals']=[round(float(v),6) for v in normals]
                 faces.append(mesh);row['faceIds'].append(key)
             for ei,raw_edge in enumerate(body.GetEdges() or ()):
+                check()
+                if ei%10==0:progress('Reading native preview edges: '+str(len(edges))+' complete…')
                 self.require(len(edges)<self.MAX_EDGES,'VIEW_TOO_LARGE','The model exceeds the preview edge limit.')
                 edge=binding.wrap(raw_edge,self.s._mod.IEdge)
                 curve=binding.wrap(edge.GetCurve(),self.s._mod.ICurve)
@@ -178,6 +187,7 @@ class NativeView:
                 edges.append(dict(id=key,points=points,**metadata));row['edgeIds'].append(key)
             bodies.append(row)
         self.require(bool(faces),'NO_SOLID_GEOMETRY','The selected part has no solid geometry to display.')
+        check()
         bounds=dict(min=[min(min(face['positions'][axis::3]) for face in faces) for axis in range(3)],max=[max(max(face['positions'][axis::3]) for face in faces) for axis in range(3)])
         self.require(int(model.GetUpdateStamp())==stamp,'STALE_SELECTION','The model changed during tessellation. Refresh the view.')
         self.require(self.configuration(model)==configuration,'STALE_SELECTION','The native configuration changed during tessellation. Refresh the view.')

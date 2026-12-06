@@ -46,6 +46,42 @@ const request: ToolRequest = {
 };
 afterEach(() => vi.useRealTimers());
 describe("SOLIDWORKS inspection worker transport", () => {
+  it("allows a paged geometry read past the former 20-second deadline", async () => {
+    const f = fixture();
+    vi.useFakeTimers();
+    const running = f.adapter.execute({
+      ...request,
+      operation: "inspect_geometry",
+      arguments: { kind: "dimensions" },
+    });
+    await vi.advanceTimersByTimeAsync(20_001);
+    expect(f.child.kill).not.toHaveBeenCalled();
+    f.reply(f.messages[0]!.id, { ok: true, data: { dimensions: [] } });
+    expect((await running).ok).toBe(true);
+    await f.adapter.dispose();
+  });
+  it("retains a timed-out inspection's cause and refuses tools until verified probe", async () => {
+    const f = fixture();
+    vi.useFakeTimers();
+    const running = f.adapter.execute({
+      ...request,
+      operation: "inspect_geometry",
+      arguments: { kind: "faces", limit: 10 },
+    });
+    await vi.advanceTimersByTimeAsync(180_001);
+    const failed = await running;
+    expect(failed.error?.code).toBe("INSPECTION_TIMEOUT");
+    expect(failed.error?.message).toContain("inspect_geometry timed out");
+    const next = await f.adapter.execute({
+      ...request,
+      operation: "get_viewport",
+    });
+    expect(next.error?.code).toBe("CAD_CONNECTION_LOST");
+    expect(next.error?.message).toBe(failed.error?.message);
+    expect(f.messages).toHaveLength(1);
+    expect(f.spawnProcess).toHaveBeenCalledOnce();
+    await f.adapter.dispose();
+  });
   it("correlates concurrent responses and preserves the bound request", async () => {
     const f = fixture();
     const first = f.adapter.execute(request);

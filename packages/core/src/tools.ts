@@ -182,7 +182,7 @@ const descriptions: Record<Operation, string> = {
   modify_part:
     "Apply an ordered feature plan to the bound SOLIDWORKS part owned by this project. Creates a native copy checkpoint first. Same action schema as build_part. Inspect faces/edges/dimensions before referring to their indices. Changes remain unsaved until save_project_part saves the working file and an immutable revision. For external parts, use import_part first to make an independent project-owned copy; dependent parts are rejected.",
   inspect_geometry:
-    "Read bound SOLIDWORKS native faces, edges, dimensions or mass. Feature filter applies to edges. Use returned dimension names to edit source dimensions, and inspect current edges before explicit index selection.",
+    "Read bound SOLIDWORKS native faces, edges, dimensions or mass. Faces/edges describe the first solid body, named in bodyName. Returns at most limit rows (default 10, maximum 100); count is this page's count. For slow/complex geometry use a small limit. When hasMore, continue with nextOffset plus the returned updateStamp and configuration; changed geometry rejects stale pages. Dimension pages reuse the unchanged native inventory. Feature filter applies to edges. Use returned dimension names to edit source dimensions, and inspect current edges before explicit index selection. Mass is a complete part query.",
   validate_model:
     "Read native solid-body count, volume, feature errors and sketch constraint statuses. Reports only performed checks. Does not prove design intent, fair dice balance, manufacturing suitability or strength.",
   save_native:

@@ -125,6 +125,37 @@ try {
   assert.equal(await input.inputValue(), "IME draft");
   mkdirSync("artifacts", { recursive: true });
   await page.screenshot({ path: "artifacts/review-working-ui.png" });
+  const inspection = structuredClone(working);
+  inspection.task = {
+    ...inspection.task,
+    id: "local-read",
+    kind: "cad",
+    label: "Inspecting CAD",
+    operation: "inspect_geometry",
+  };
+  inspection.events = [
+    {
+      type: "progress",
+      message: "Codex is planning an earlier request",
+      timestamp: new Date().toISOString(),
+      taskId: "previous-ai",
+    },
+    {
+      type: "progress",
+      message: "Reading native dimensions",
+      timestamp: new Date().toISOString(),
+      taskId: "local-read",
+    },
+  ];
+  await emit(inspection);
+  const localActivity = page.getByRole("status", { name: "Task activity" });
+  await localActivity.getByText("Inspecting CAD", { exact: true }).waitFor();
+  assert.match(
+    await localActivity.textContent(),
+    /Local CAD operation · AI idle/,
+  );
+  assert.doesNotMatch(await localActivity.textContent(), /Codex is planning/);
+  await page.screenshot({ path: "artifacts/local-cad-activity-ui.png" });
   const makePlan = (id) => ({
     id,
     summary: "Create a native block with a rounded edge.",
@@ -200,6 +231,7 @@ try {
           "animated activity",
           "elapsed time",
           "latest native activity",
+          "local CAD is labeled AI idle and excludes old AI progress",
           "approve/decline/change controls",
         ],
         decisions,

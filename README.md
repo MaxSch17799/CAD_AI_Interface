@@ -2,6 +2,8 @@
 
 A local Windows desktop engineering workspace built with Electron, React and TypeScript. Codex and CAD connect through separate adapters. This is an early development version implementing the first proof-of-concept slice of the [project brief](PROJECT_BRIEF.txt), not the completed universal engineering platform.
 
+Version 0.7.1 distinguishes local inspection from AI activity, adds bounded native geometry/dimension pages, reuses unchanged dimension inventories and makes CAD helper timeouts/reconnect requirements explicit. See the [reliability audit](docs/reliability-audit-2026-12-06.md) and [engineering workbench implementation plan](docs/engineering-workbench-plan.md) for the investigated failures, planned question/ZIP/calculation tools and delivery order.
+
 Version 0.7 adds autonomous public reference research/downloads, actual image/PDF vision, a persistent References library with page previews/zoom, calibrated orthographic estimates and reviewed standalone STEP import into native SOLIDWORKS parts. It retains desktop Codex discovery, drafts, native measurements, the interactive 3D workspace, face sketches, review cards and persistent native recovery. Assembly editing and faithful arbitrary photo-to-CAD reconstruction remain open. See [reference workflow](docs/reference-workflow.md) and [research findings](docs/reference-research-2026-12-06.md).
 
 ## Open the installed app

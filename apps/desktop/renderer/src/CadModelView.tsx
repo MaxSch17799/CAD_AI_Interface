@@ -92,6 +92,15 @@ export function CadModelView({
     [dimension, setDimension] = useState(""),
     [dimensionValue, setDimensionValue] = useState(1),
     [showDimensions, setShowDimensions] = useState(false);
+  const [dimensionPage, setDimensionPage] = useState<{
+    nextOffset?: number;
+    updateStamp: number;
+    configuration: string;
+    snapshotId?: string;
+  }>();
+  const [dimensionsLoading, setDimensionsLoading] = useState(false);
+  const dimensionRead = useRef(false);
+  const dimensionGeneration = useRef(0);
   const interaction = useRef({
     selected,
     selectMode,
@@ -154,6 +163,11 @@ export function CadModelView({
     setSelected(undefined);
     setSketching(false);
     setDimensions([]);
+    setDimensionPage(undefined);
+    setDimension("");
+    setShowDimensions(false);
+    setDimensionsLoading(false);
+    dimensionGeneration.current++;
     setMeasuring(false);
     setMeasurementPicks([]);
     setMeasurement(undefined);
@@ -161,8 +175,23 @@ export function CadModelView({
     previousTrigger.current = undefined;
     return () => {
       generation.current++;
+      dimensionGeneration.current++;
     };
   }, [target]);
+  useEffect(() => {
+    if (
+      mesh &&
+      dimensionPage &&
+      (mesh.updateStamp !== dimensionPage.updateStamp ||
+        (dimensionPage.snapshotId &&
+          mesh.snapshotId !== dimensionPage.snapshotId))
+    ) {
+      setDimensions([]);
+      setDimensionPage(undefined);
+      setDimension("");
+      setShowDimensions(false);
+    }
+  }, [mesh, dimensionPage]);
   const previousTrigger = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (previousTrigger.current !== refreshKey && enabled && !busy) {
@@ -642,16 +671,52 @@ export function CadModelView({
   async function readDimensions() {
     setShowDimensions((v) => !v);
     if (showDimensions || busy) return;
+    await readDimensionPage();
+  }
+  async function readDimensionPage(append = false) {
+    if (dimensionRead.current || latest.current.busy) return;
+    dimensionRead.current = true;
+    const token = dimensionGeneration.current;
+    setDimensionsLoading(true);
     try {
       const r = await latest.current.run("inspect_geometry", {
         kind: "dimensions",
+        ...(append && dimensionPage?.nextOffset !== undefined
+          ? {
+              offset: dimensionPage.nextOffset,
+              updateStamp: dimensionPage.updateStamp,
+              configuration: dimensionPage.configuration,
+            }
+          : {}),
       });
+      if (token !== dimensionGeneration.current) return;
       if (!r.ok) throw new Error(r.error?.message);
-      setDimensions(
-        (r.data as { dimensions?: typeof dimensions }).dimensions ?? [],
+      const page = r.data as {
+        dimensions?: typeof dimensions;
+        hasMore?: boolean;
+        nextOffset?: number;
+        updateStamp: number;
+        configuration: string;
+      };
+      setDimensions((old) =>
+        append ? [...old, ...(page.dimensions ?? [])] : (page.dimensions ?? []),
       );
+      setDimensionPage({
+        updateStamp: page.updateStamp,
+        configuration: page.configuration,
+        snapshotId: mesh?.snapshotId,
+        nextOffset: page.hasMore ? page.nextOffset : undefined,
+      });
     } catch (e) {
-      setError(String(e));
+      if (token === dimensionGeneration.current) {
+        setError(String(e));
+        setDimensions([]);
+        setDimensionPage(undefined);
+        setDimension("");
+      }
+    } finally {
+      dimensionRead.current = false;
+      if (token === dimensionGeneration.current) setDimensionsLoading(false);
     }
   }
   const activeDimension = dimensions.find((d) => d.name === dimension),
@@ -1152,6 +1217,9 @@ export function CadModelView({
       {showDimensions && (
         <div className="native-dimension-editor">
           <strong>Native dimensions</strong>
+          {dimensionsLoading && (
+            <span role="status">Reading native dimensions…</span>
+          )}
           {dimensions.length ? (
             <>
               <select
@@ -1196,8 +1264,19 @@ export function CadModelView({
                 Review dimension edit
               </button>
             </>
-          ) : (
+          ) : !dimensionsLoading ? (
             <span>No editable dimensions were returned for this part.</span>
+          ) : null}
+          {dimensions.length > 0 && (
+            <span>{dimensions.length} dimensions loaded</span>
+          )}
+          {dimensionPage?.nextOffset !== undefined && (
+            <button
+              disabled={busy || dimensionsLoading}
+              onClick={() => void readDimensionPage(true)}
+            >
+              Load more dimensions
+            </button>
           )}
         </div>
       )}

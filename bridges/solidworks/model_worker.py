@@ -20,6 +20,7 @@ import uuid
 import base64
 from project_files import ProjectFiles
 from reference_files import resolve_step
+from geometry_inspection import inspect_geometry, InspectionError
 
 sys.path.insert(0, str(Path(__file__).parent / 'vendor'))
 import pythoncom
@@ -132,6 +133,7 @@ class Driver:
         self.models = {}
         self.checkpoints = {}
         self.references = {}
+        self.dimension_cache = {}
         self.view = NativeView(self.session,require)
         self.workspace = Path(workspace).resolve()
         self.workspace.mkdir(parents=True, exist_ok=True)
@@ -409,7 +411,11 @@ class Driver:
         if request.get('expectedUpdateStamp') is not None:
             require(request['expectedUpdateStamp']==int(self.documents[document_id].GetUpdateStamp()),'PLAN_STALE','The model changed after this plan was prepared. Request a revised plan before applying it.')
         require(int(self.documents[document_id].GetType())==1 or operation in ('get_model_state','get_selection','get_viewport','get_assembly_structure'),'PART_WORKFLOW_REQUIRED','Assemblies currently support viewing and native structure inspection. Part modelling, export and checkpoint tools do not apply to an assembly.')
-        if operation=='get_viewport':return dict(ok=True,data=self.view.snapshot(self.documents[document_id],document_id))
+        if operation=='get_viewport':
+            def progress(message):
+                sys.__stdout__.write(json.dumps(dict(progress=message))+'\n')
+                sys.__stdout__.flush()
+            return dict(ok=True,data=self.view.snapshot(self.documents[document_id],document_id,cancelled or (lambda:False),progress))
         if operation=='inspect_reference':return dict(ok=True,data=self.view.inspect(self.documents[document_id],document_id,args['reference']))
         if operation=='measure_references':return dict(ok=True,data=self.view.measure(self.documents[document_id],document_id,args))
         if operation=='get_assembly_structure':
@@ -533,12 +539,11 @@ class Driver:
                 if len(self.references)>100:self.references.pop(next(iter(self.references)))
             return dict(ok=True,data=dict(documentId=document_id,selection=selected,edgeSelector=selector,updateStamp=int(model.GetUpdateStamp())))
         if operation == 'inspect_geometry':
-            kind = args['kind']
-            if kind == 'faces': value=self.session.list_faces()
-            elif kind == 'edges': value=self.session.list_edges(feature=args.get('feature'))
-            elif kind == 'dimensions': value=self.session.list_dimensions()
-            elif kind == 'mass': value=self.session.get_mass_properties()
-            else: raise Fault('INVALID_ARGUMENTS','Unsupported geometry query.')
+            def progress(message):
+                sys.__stdout__.write(json.dumps(dict(progress=message))+'\n')
+                sys.__stdout__.flush()
+            try: value=inspect_geometry(self.session,args,cancelled or (lambda:False),progress,self.dimension_cache,document_id)
+            except InspectionError as exc: raise Fault(exc.code,str(exc)) from exc
             return dict(ok=True,data=dict(documentId=document_id,**value))
         if operation == 'create_checkpoint':
             require(int(self.documents[document_id].GetType()) == 1, 'NOT_SUPPORTED','Only part checkpoints are supported.')

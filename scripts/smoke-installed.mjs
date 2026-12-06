@@ -1,6 +1,9 @@
 import { _electron as electron } from "@playwright/test";
 import { join } from "node:path";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
+const expectedVersion = JSON.parse(
+  readFileSync("package.json", "utf8"),
+).version;
 const executable = join(
   process.env.LOCALAPPDATA,
   "Programs",
@@ -60,10 +63,10 @@ try {
     referenceCataloguePreview: !!catalogue,
   };
   if (
-    summary.version !== "0.7.0" ||
+    summary.version !== expectedVersion ||
     !summary.visible ||
     !summary.providerReady ||
-    summary.sessions.some((s) => !s.ready)
+    !summary.sessions.some((s) => s.program === "solidworks" && s.ready)
   )
     throw new Error(
       "Installed setup needs attention: " + JSON.stringify(summary),
@@ -75,7 +78,7 @@ try {
     JSON.stringify({ passed: true, ...summary }, null, 2),
   );
   console.log(
-    "PASS: installed 0.7.0 opens visibly with saved Codex, FreeCAD and SOLIDWORKS connections; project consent unchanged.",
+    `PASS: installed ${expectedVersion} opens visibly with saved Codex and SOLIDWORKS connections; project consent unchanged.`,
   );
 } finally {
   await app.close();

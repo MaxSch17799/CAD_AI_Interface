@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.1 - 2026-12-06
+
+- Distinguished local CAD inspection/execution from AI generation in chat/footer activity, attached progress to its current task and prevented local cancellation from interrupting the provider. Removed an accidental literal newline marker from activity history.
+- Added bounded native geometry pages (default ten rows), revision/configuration checks, first-solid-body attribution and a Load more dimensions control. An unchanged document's dimension inventory is reused across pages instead of rereading its earlier features.
+- Gave geometry inspection/validation the heavier native deadline and explicit timeout/worker-loss outcomes. A disconnected helper rejects further work until a successful connection probe; the UI marks the session unavailable and retains the original error. No native write is replayed.
+- Added native preview body/face/edge progress, cooperative cancellation and a ninety-second read budget between COM calls. A preview-budget failure retains the helper and leaves dimensions available; progressive large-model viewing remains open.
+- Corrected operation start/completion timing with monotonic duration; adapter exceptions after write dispatch now lock further writes as outcome unknown.
+- Added a baseline reliability audit, expanded upstream/module investigation and a sequenced engineering workbench implementation plan. General question/agreement cards, ZIP/file tools, calculation tables and automatic CAD startup/rebinding remain planned.
+
 ## 0.7.0 - 2026-12-06
 
 - Enabled official Codex live web search and project reference tools independently of CAD binding. The agent can find/read public sources, download supported images/PDF/STEP and inspect actual image or rendered drawing pages before asking the user to gather files.

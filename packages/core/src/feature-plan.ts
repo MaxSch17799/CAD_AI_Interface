@@ -149,5 +149,31 @@ export const inspectGeometrySchema = z
   .object({
     kind: z.enum(["faces", "edges", "dimensions", "mass"]),
     feature: z.string().max(80).optional(),
+    offset: z.number().int().min(0).max(10000).optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    updateStamp: z.number().int().min(0).optional(),
+    configuration: z.string().min(1).max(200).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((args, ctx) => {
+    if (
+      (args.offset ?? 0) > 0 &&
+      (args.updateStamp === undefined || !args.configuration)
+    )
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Continuation pages require the returned updateStamp and configuration.",
+      });
+    if (args.kind === "mass" && ((args.offset ?? 0) > 0 || args.feature))
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Mass is a complete part query, without an offset or feature filter.",
+      });
+    if (args.feature && args.kind !== "edges")
+      ctx.addIssue({
+        code: "custom",
+        message: "The feature filter applies to edges only.",
+      });
+  });

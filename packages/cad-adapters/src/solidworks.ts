@@ -34,12 +34,21 @@ const supported = new Set([
   "save_project_part",
   "list_checkpoints",
 ]);
+class WorkerFailure extends Error {
+  constructor(
+    message: string,
+    readonly timedOut = false,
+  ) {
+    super(message);
+  }
+}
 /** A single STA worker owns typed COM references and document lifetime IDs. */
 export class SolidworksAdapter implements CadAdapter {
   id = "solidworks" as const;
   private child?: ChildProcessWithoutNullStreams;
   private buffer = "";
   private sequence = 0;
+  private recoveryReason?: string;
   private pending = new Map<
     number,
     {
@@ -62,13 +71,14 @@ export class SolidworksAdapter implements CadAdapter {
     private workspace = join(tmpdir(), "cad-solidworks-output"),
     private progress?: (message: string) => void,
   ) {}
-  private stop(message: string) {
+  private stop(message: string, timedOut = false) {
     const child = this.child;
     this.child = undefined;
     this.buffer = "";
+    this.recoveryReason = message;
     for (const request of this.pending.values()) {
       clearTimeout(request.timer);
-      request.reject(new Error(message));
+      request.reject(new WorkerFailure(message, timedOut));
     }
     this.pending.clear();
     if (child && child.exitCode === null) child.kill();
@@ -159,7 +169,8 @@ export class SolidworksAdapter implements CadAdapter {
       const timer = setTimeout(
         () =>
           this.stop(
-            "SOLIDWORKS API timed out. Dismiss any native modal dialog, then check connections.",
+            `SOLIDWORKS ${request?.operation ?? method} timed out. The CAD helper was disconnected; SOLIDWORKS itself was not closed. Reconnect in Connections before continuing. No operation was replayed.`,
+            true,
           ),
         ["build_part", "modify_part", "sketch_face"].includes(
           request?.operation ?? "",
@@ -167,6 +178,8 @@ export class SolidworksAdapter implements CadAdapter {
           ? 900_000
           : [
                 "get_viewport",
+                "inspect_geometry",
+                "validate_model",
                 "get_assembly_structure",
                 "export_step",
                 "save_native",
@@ -196,6 +209,7 @@ export class SolidworksAdapter implements CadAdapter {
         session.capabilities.some((c) => !Object.hasOwn(operationSchemas, c))
       )
         throw new Error("SOLIDWORKS worker returned an invalid session.");
+      if (session.ready) this.recoveryReason = undefined;
       return [session];
     } catch (error) {
       return [
@@ -238,6 +252,14 @@ export class SolidworksAdapter implements CadAdapter {
           message: "CAD arguments do not match the permitted operation schema.",
         },
       };
+    if (this.recoveryReason)
+      return {
+        ok: false,
+        error: {
+          code: "CAD_CONNECTION_LOST",
+          message: this.recoveryReason,
+        },
+      };
     const cancel = () => {
       // Cooperative cancellation only. The transport remains open until the native result.
       this.child?.stdin.write(
@@ -272,7 +294,11 @@ export class SolidworksAdapter implements CadAdapter {
             "save_project_part",
           ].includes(request.operation)
             ? "OUTCOME_UNKNOWN"
-            : "INSPECTION_FAILED",
+            : error instanceof WorkerFailure && error.timedOut
+              ? "INSPECTION_TIMEOUT"
+              : error instanceof WorkerFailure
+                ? "CAD_CONNECTION_LOST"
+                : "INSPECTION_FAILED",
           message: error instanceof Error ? error.message : String(error),
         },
       };

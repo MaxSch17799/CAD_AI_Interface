@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import type {
   Approval,
   CadAdapter,
@@ -88,6 +89,8 @@ export class ToolBroker {
     const adapter = this.options.adapters.find((a) => a.id === session.program);
     if (!adapter) return fail("NO_ADAPTER", "CAD adapter unavailable.");
     this.active = true;
+    let startedAt: string | undefined;
+    let startedTick: number | undefined;
     try {
       if (writeOperations.has(operation)) {
         if (mode === "ask")
@@ -131,6 +134,8 @@ export class ToolBroker {
           : {}),
       };
       // Do not abort transport after native execution starts: wait for its outcome, then stop subsequent calls.
+      startedAt = new Date().toISOString();
+      startedTick = performance.now();
       const result = await adapter.execute(request, signal);
       if (result.error?.code === "OUTCOME_UNKNOWN")
         this.uncertain.add(session.id);
@@ -139,7 +144,9 @@ export class ToolBroker {
         taskId,
         operation,
         binding: { ...binding },
-        startedAt: new Date().toISOString(),
+        startedAt,
+        completedAt: new Date().toISOString(),
+        durationMs: Math.max(0, performance.now() - startedTick),
         result:
           operation === "get_viewport" && result.ok
             ? {
@@ -157,15 +164,23 @@ export class ToolBroker {
       return result;
     } catch (error) {
       const result = fail(
-        "EXECUTION_ERROR",
+        startedAt && writeOperations.has(operation)
+          ? "OUTCOME_UNKNOWN"
+          : "EXECUTION_ERROR",
         error instanceof Error ? error.message : String(error),
       );
+      if (result.error?.code === "OUTCOME_UNKNOWN")
+        this.uncertain.add(session.id);
       this.options.log({
         id: randomUUID(),
         taskId,
         operation,
         binding: { ...binding },
-        startedAt: new Date().toISOString(),
+        startedAt: startedAt ?? new Date().toISOString(),
+        completedAt: new Date().toISOString(),
+        ...(startedTick !== undefined
+          ? { durationMs: Math.max(0, performance.now() - startedTick) }
+          : {}),
         result,
       });
       return result;

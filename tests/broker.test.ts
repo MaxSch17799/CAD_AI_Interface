@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { performance } from "node:perf_hooks";
 import { ToolBroker } from "../packages/core/src/broker";
 import {
   ACCEPTANCE_PLATE,
@@ -58,6 +59,60 @@ function fixture() {
 }
 const binding = { sessionId: "freecad:123", documentId: "PlateA" };
 describe("CAD execution boundary (mock adapter)", () => {
+  it("records native start/completion separately and uses monotonic duration", async () => {
+    const f = fixture();
+    vi.useFakeTimers();
+    let tick = 100;
+    const timer = vi.spyOn(performance, "now").mockImplementation(() => tick);
+    try {
+      vi.setSystemTime(new Date("2026-12-06T10:00:00Z"));
+      let finish!: (value: { ok: boolean }) => void;
+      f.adapter.execute = () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        });
+      const task = f.broker.execute(
+        "get_model_state",
+        {},
+        binding,
+        "timing",
+        "ask",
+        new AbortController().signal,
+      );
+      tick += 75;
+      // Wall clocks can move backwards. Duration still measures actual processing.
+      vi.setSystemTime(new Date("2026-12-06T09:59:00Z"));
+      finish({ ok: true });
+      await task;
+      expect(f.logs[0]).toMatchObject({
+        startedAt: "2026-12-06T10:00:00.000Z",
+        completedAt: "2026-12-06T09:59:00.000Z",
+        durationMs: 75,
+      });
+    } finally {
+      timer.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+  it("locks writes if an adapter throws after native dispatch", async () => {
+    const f = fixture();
+    f.adapter.execute = async () => {
+      throw new Error("Transport vanished");
+    };
+    const execute = () =>
+      f.broker.execute(
+        "set_plate_length",
+        { length: 120 },
+        binding,
+        "lost",
+        "automatic",
+        new AbortController().signal,
+      );
+    expect((await execute()).error?.code).toBe("OUTCOME_UNKNOWN");
+    expect((await execute()).error?.code).toBe("OUTCOME_UNKNOWN");
+    expect(f.logs).toHaveLength(1);
+    expect(f.logs[0]?.completedAt).toBeTruthy();
+  });
   it("rejects writes in Ask only mode", async () => {
     const f = fixture();
     const result = await f.broker.execute(

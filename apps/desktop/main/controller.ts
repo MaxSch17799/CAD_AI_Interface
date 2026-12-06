@@ -55,7 +55,7 @@ export class Controller {
     sessions: [],
     providers: [],
     platform: process.platform,
-    appVersion: "0.7.0",
+    appVersion: "0.7.1",
     python: "Not probed; FreeCAD uses its own embedded Python.",
     timestamp: "",
   };
@@ -132,6 +132,24 @@ export class Controller {
             : undefined;
         if (entry.operation === "get_viewport" && !entry.result.ok)
           this.viewportSelection = undefined;
+        if (
+          [
+            "CAD_CONNECTION_LOST",
+            "INSPECTION_TIMEOUT",
+            "OUTCOME_UNKNOWN",
+          ].includes(entry.result.error?.code ?? "") &&
+          entry.binding.sessionId.startsWith("solidworks:")
+        ) {
+          const session = this.diagnostics.sessions.find(
+            (s) => s.id === entry.binding.sessionId,
+          );
+          if (session) {
+            session.ready = false;
+            session.connected = false;
+            session.detail = entry.result.error!.message;
+          }
+          this.viewportSelection = undefined;
+        }
         if (
           [
             "build_part",
@@ -272,6 +290,7 @@ export class Controller {
       type: "progress",
       message,
       timestamp: new Date().toISOString(),
+      taskId: this.task?.id,
     };
     this.events.push(event);
     this.events = this.events.slice(-80);
@@ -471,13 +490,16 @@ export class Controller {
     if (blocker) throw new Error(blocker.reason);
     this.busy = true;
     this.taskProjectId = p.id;
+    const taskId = randomUUID();
     this.task = {
+      id: taskId,
       projectId: p.id,
+      kind: "ai",
+      label: "AI working",
       startedAt: new Date().toISOString(),
       stopping: false,
     };
     this.abort = new AbortController();
-    const taskId = randomUUID();
     const assistantId = randomUUID();
     p.messages.push(
       {
@@ -834,7 +856,11 @@ export class Controller {
     this.busy = true;
     this.taskProjectId = p.id;
     this.task = {
+      id: randomUUID(),
       projectId: p.id,
+      kind: "cad",
+      operation,
+      label: writeOperations.has(operation) ? "Updating CAD" : "Inspecting CAD",
       startedAt: new Date().toISOString(),
       stopping: false,
     };
@@ -849,7 +875,7 @@ export class Controller {
         operation,
         args,
         binding,
-        randomUUID(),
+        this.task.id,
         this.config.mode,
         this.abort.signal,
         p.id,
@@ -917,6 +943,7 @@ export class Controller {
     this.viewportSelection = undefined;
   }
   async cancel() {
+    if (!this.busy) return;
     this.abort?.abort();
     if (this.task) this.task.stopping = true;
     this.progress(
@@ -924,7 +951,7 @@ export class Controller {
     );
     for (const p of [...this.pending.values()]) p.resolve({ allow: false });
     this.publish();
-    await this.provider.cancel();
+    if (this.task?.kind === "ai") await this.provider.cancel();
   }
   async dispose() {
     await this.cancel().catch(() => {});

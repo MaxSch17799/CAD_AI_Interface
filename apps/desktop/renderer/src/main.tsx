@@ -454,7 +454,13 @@ function App() {
     targetMismatch,
   });
   const model = provider?.models.find((m) => m.id === config.model);
-  const latest = snapshot.events.filter((e) => e.type === "progress").at(-1);
+  const latest = snapshot.events
+    .filter(
+      (e) =>
+        e.type === "progress" &&
+        (!snapshot.task?.id || e.taskId === snapshot.task.id),
+    )
+    .at(-1);
   const pendingPlans = (project.cadPlans ?? []).filter(
     (plan) => plan.status === "pending",
   );
@@ -464,6 +470,8 @@ function App() {
         Math.floor((clock - Date.parse(snapshot.task.startedAt)) / 1000),
       )
     : 0;
+  const localCad = snapshot.task?.kind === "cad";
+  const activityLabel = snapshot.task?.label ?? "Working";
   const elapsedText = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
   const update = (s: Partial<AppSettings>) =>
     act(async () => setSnapshot(await api.settings(s)));
@@ -1014,7 +1022,7 @@ function App() {
                           >
                             {m.text}
                           </Markdown>
-                        ) : snapshot.busy ? (
+                        ) : snapshot.busy && !localCad ? (
                           <span className="muted">Working…</span>
                         ) : (
                           "No response was returned."
@@ -1041,9 +1049,10 @@ function App() {
                         ? "Waiting for your review"
                         : checking
                           ? "Checking connections"
-                          : "Working"}
+                          : activityLabel}
                   </strong>
                   <span>
+                    {localCad && "Local CAD operation · AI idle · "}
                     {latest?.type === "progress"
                       ? latest.message
                       : "Preparing the CAD request…"}
@@ -1707,7 +1716,6 @@ function App() {
                         : "Ready for your next instruction."}
                     </p>
                   </div>
-                  \n{" "}
                   <div className="activity-list">
                     {snapshot.events
                       .filter((e) => e.type === "progress")
@@ -1735,7 +1743,7 @@ function App() {
             <span
               className={`dot ${snapshot.busy ? "amber busy-pulse" : "green"}`}
             />
-            {snapshot.busy ? "Working" : "Ready"}
+            {snapshot.busy ? activityLabel : "Ready"}
           </span>
           <span>
             {latest?.type === "progress"

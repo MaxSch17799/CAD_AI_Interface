@@ -1,5 +1,7 @@
 # Architecture
 
+Version 0.7.1 adds task IDs/kinds for AI versus direct CAD work and task-attributed progress. Local CAD inspection/cancellation does not invoke provider generation/cancellation. Operation records retain actual native start/completion timestamps and monotonic duration; older records lack those duration fields. SOLIDWORKS geometry inspection returns bounded pages tied to update stamp/configuration, with a worker-local dimension cursor cache per document lifetime/revision. Timeout disconnects the helper, retains its cause, marks the session unavailable and requires a successful probe; there is no automatic replay/rebinding. The larger [engineering workbench plan](docs/engineering-workbench-plan.md) remains proposed beyond this first reliability patch.
+
 Version 0.7 uses Electron main/preload/React renderer, one typed application controller, a provider manager boundary, one CAD tool broker, replaceable CAD adapters and SQLite persistence. A project reference service handles bounded public downloads and image/PDF inspection independently of CAD. A lazy-loaded Three.js viewport displays native tessellation. FreeCAD's embedded Python owns native geometry; a Python STA worker owns native SOLIDWORKS modelling, with typed PowerShell/.NET inspection as a runtime fallback. There is no application-hosted backend; Codex web search is a provider-hosted tool.
 
 ```text

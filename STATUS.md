@@ -1,5 +1,11 @@
 # Project status - 6 December 2026
 
+Version 0.7.1 starts the reliability work from the [engineering workbench plan](docs/engineering-workbench-plan.md): task-attributed AI versus local CAD activity, actual native operation timing, bounded revision-bound geometry pages, cached dimension continuation/Load more, explicit helper timeout/reconnect state and conservative unknown-write locking. The [baseline audit](docs/reliability-audit-2026-12-06.md) explains the observed Peli/inspection failures. This patch does not implement generic questions/agreements, ZIPs, calculations/spreadsheets or automatic native startup/target recovery; those are the next planned increments. The 0.7 reference capabilities below remain available.
+
+Live read-only case inspection and desktop dimension pagination passed with zero AI prompts/geometry writes. The case's full preview remains too slow: it now reports native progress and a bounded preview limitation while leaving the helper available for dimensions. Progressive large-model loading is a priority, not a completed capability. See [0.7.1 validation](docs/validation-0.7.1-2026-12-06.md).
+
+Installed 0.7.1 upgrade/startup and packaged activity/review checks passed. All five current project payloads and saved preferences matched the pre-upgrade backup hashes exactly; installed native helper hashes matched source. Existing target bindings were preserved without automatic rebinding or modelling replay.
+
 Version 0.7.0 adds autonomous public reference research/downloads, actual image/PDF-page vision, a persistent source-preserving reference library with previews/zoom, calibrated orthographic estimates and reviewed native standalone STEP import. The existing Send/draft/native 3D/face-sketch/assembly inspection workspace is retained. This is a working development increment, not the complete universal engineering platform in PROJECT_BRIEF.txt. See docs/reference-workflow.md and docs/reference-research-2026-12-06.md.
 
 ## Implemented
@@ -36,8 +42,8 @@ Version 0.7.0 adds autonomous public reference research/downloads, actual image/
 | Check                               | Result and scope                                                                                                                                                                                       |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | TypeScript / production build       | Passed                                                                                                                                                                                                 |
-| TypeScript tests                    | 46 passed across twelve files, including reference isolation/integrity, native image delivery, image-only PDF rendering, calibration/view identity, target-independent research and retained workflows |
-| Python tests                        | 12 FreeCAD policy/HTTP tests and eleven SOLIDWORKS reference/asset/analytic plane tests passed                                                                                                         |
+| TypeScript tests                    | 51 passed across thirteen files, including local-inspection/no-AI activity, timing, unknown-write exceptions, slow inspection/worker recovery and retained reference/workflow checks |
+| Python tests                        | 20 SOLIDWORKS reference/asset/plane/paged-inspection/read-budget tests and 12 FreeCAD policy/HTTP tests passed |
 | Desktop UI                          | Real Electron startup/security/theme/stream, project lifecycle/safe Markdown and review/keyboard/activity fixtures passed                                                                              |
 | Real Codex + desktop + SOLIDWORKS   | Stored proposal without writes, request changes, one approval, exactly one revised 30 x 20 x 10 mm R1 block build and saved-parts library passed                                                       |
 | Native project lifecycle            | Unsaved 25 mm checkpoint, 30 mm save/revision, worker restart/open, persistent restore/original preservation, stale-plan rejection and independently imported 35 mm edit passed                        |
