@@ -5,6 +5,10 @@ export type Operation =
   | "list_documents"
   | "get_model_state"
   | "get_selection"
+  | "get_viewport"
+  | "inspect_reference"
+  | "sketch_face"
+  | "get_assembly_structure"
   | "create_mounting_plate"
   | "set_plate_length"
   | "validate_plate"
@@ -30,7 +34,57 @@ export interface CadDocument {
   projectId?: string;
   modelId?: string;
   assetId?: string;
+  kind?: "part" | "assembly" | "drawing";
 }
+export type Vec3 = [number, number, number];
+export interface PlaneFrame {
+  origin: Vec3;
+  normal: Vec3;
+  u: Vec3;
+  v: Vec3;
+}
+export interface ViewFace {
+  id: string;
+  bodyId: string;
+  label: string;
+  kind: string;
+  areaMm2: number;
+  positions: number[];
+  normals?: number[];
+  frame?: PlaneFrame;
+  feature?: string;
+}
+export interface ViewEdge {
+  id: string;
+  bodyId: string;
+  label: string;
+  points: number[];
+  lengthMm?: number;
+}
+export interface ViewBody {
+  id: string;
+  label: string;
+  faceIds: string[];
+  edgeIds: string[];
+  component?: string;
+}
+export interface CadViewport {
+  snapshotId: string;
+  documentId: string;
+  updateStamp: number;
+  readAt: string;
+  units: "mm";
+  bounds: { min: Vec3; max: Vec3 };
+  faces: ViewFace[];
+  edges: ViewEdge[];
+  bodies: ViewBody[];
+  triangleCount: number;
+  source: string;
+  warnings: string[];
+}
+export type FaceProfile =
+  | { kind: "circle"; center: [number, number]; diameter: number }
+  | { kind: "rectangle"; corner1: [number, number]; corner2: [number, number] };
 export interface CadSession {
   id: string;
   program: CadProgram;
@@ -256,6 +310,7 @@ export interface DesktopApi {
     args: Record<string, unknown>,
   ): Promise<ToolResult>;
   approve(id: string, allow: boolean, feedback?: string): Promise<void>;
+  clearGeometrySelection(): Promise<void>;
   reviewPlan(
     id: string,
     decision: "approve" | "decline" | "changes",

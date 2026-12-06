@@ -26,11 +26,12 @@ from win32com.client import VARIANT
 from solidworks_mcp import binding
 from solidworks_mcp.session import SolidWorksSession
 from solidworks_mcp.constants import SW_TOGGLE_INPUT_DIM_VAL_ON_CREATE, SW_PREF_DEFAULT_TEMPLATE_PART
+from native_view import NativeView
 
 OPERATIONS = ['list_documents', 'get_model_state', 'get_selection', 'build_part', 'modify_part',
               'inspect_geometry', 'validate_model', 'save_native', 'export_step',
               'create_checkpoint', 'restore_checkpoint', 'list_project_parts', 'open_project_part',
-              'import_part', 'save_project_part', 'list_checkpoints']
+              'import_part', 'save_project_part', 'list_checkpoints', 'get_viewport', 'inspect_reference', 'sketch_face', 'get_assembly_structure']
 ACTIONS = {'box', 'cylinder', 'disc', 'profile', 'revolve', 'loft', 'hole', 'pocket', 'fillet', 'chamfer', 'shell', 'dimension', 'linear_pattern'}
 
 def now(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -110,7 +111,7 @@ class BoundSession(SolidWorksSession):
         self._model=model
         return dict(ok=True,title=model.GetTitle())
     def _select_edges(self,body,selector='all'):
-        if str(selector).startswith('selection:'):
+        if str(selector).startswith(('selection:','edge:')):
             return self.selection_resolver(self._model,str(selector))
         return super()._select_edges(body,selector)
 
@@ -130,6 +131,7 @@ class Driver:
         self.models = {}
         self.checkpoints = {}
         self.references = {}
+        self.view = NativeView(self.session,require)
         self.workspace = Path(workspace).resolve()
         self.workspace.mkdir(parents=True, exist_ok=True)
 
@@ -154,7 +156,7 @@ class Driver:
                 self.owned.add(match)
                 asset=self.repository(owner).find_path(Path(path).resolve()) if path else None
                 if asset:self.models[match]=asset['modelId']
-            output.append(dict(id=match, name=model.GetTitle(), path=path, modified=bool(model.GetSaveFlag()), writable=bool(owner), projectId=owner))
+            output.append(dict(id=match, name=model.GetTitle(), path=path, modified=bool(model.GetSaveFlag()), writable=bool(owner), projectId=owner, kind={1:'part',2:'assembly',3:'drawing'}.get(int(model.GetType()),'part')))
         self.documents = {key: model for key, model in self.documents.items() if key in present}
         self.owned.intersection_update(present)
         self.owners={key:owner for key,owner in self.owners.items() if key in present}
@@ -176,6 +178,11 @@ class Driver:
     def repository(self,project_id): return ProjectFiles(self.workspace,project_id)
 
     def select_references(self,model,selector):
+        if selector.startswith('edge:'):
+            entity,_=self.view.resolve(model,selector,'edge')
+            model.ClearSelection2(True)
+            require(binding.wrap(entity,self.session._mod.IEntity).Select4(False,None),'SELECTION_FAILED','Could not select the captured native edge.')
+            return 1
         record=self.references.get(selector)
         require(record and identity(record['model'])==identity(model),'STALE_SELECTION','This selection belongs to a different document/connection. Select the edges again.')
         require(int(model.GetUpdateStamp())==record['stamp'],'STALE_SELECTION','The model changed after this selection was captured. Select the edges again.')
@@ -363,6 +370,47 @@ class Driver:
             self.session._model = self.documents[document_id]
         if request.get('expectedUpdateStamp') is not None:
             require(request['expectedUpdateStamp']==int(self.documents[document_id].GetUpdateStamp()),'PLAN_STALE','The model changed after this plan was prepared. Request a revised plan before applying it.')
+        require(int(self.documents[document_id].GetType())==1 or operation in ('get_model_state','get_selection','get_viewport','get_assembly_structure'),'PART_WORKFLOW_REQUIRED','Assemblies currently support viewing and native structure inspection. Part modelling, export and checkpoint tools do not apply to an assembly.')
+        if operation=='get_viewport':return dict(ok=True,data=self.view.snapshot(self.documents[document_id],document_id))
+        if operation=='inspect_reference':return dict(ok=True,data=self.view.inspect(self.documents[document_id],document_id,args['reference']))
+        if operation=='get_assembly_structure':
+            model=self.documents[document_id]
+            require(int(model.GetType())==2,'ASSEMBLY_REQUIRED','Select an open native assembly to read component instances and mates.')
+            asm=binding.wrap(model,self.session._mod.IAssemblyDoc)
+            nodes=[]
+            def walk(components,parent=None,depth=0):
+                for comp in components:
+                    require(depth<30 and len(nodes)<2000,'ASSEMBLY_TOO_LARGE','Assembly structure exceeds the supported depth or component limit.')
+                    key='component:'+uuid.uuid4().hex
+                    suppression=int(comp.GetSuppression2())
+                    transform=binding.wrap(comp.Transform2,self.session._mod.IMathTransform)
+                    nodes.append(dict(id=key,parentId=parent,label=comp.Name2,path=comp.GetPathName(),configuration=comp.ReferencedConfiguration,suppression=suppression,resolved=suppression==2,suppressed=suppression==0,fixed=bool(comp.IsFixed()),transform=list(transform.ArrayData) if transform is not None else None))
+                    walk([binding.wrap(c,self.session._mod.IComponent2) for c in comp.GetChildren() or ()],key,depth+1)
+            walk(self.session._components(asm))
+            return dict(ok=True,data=dict(documentId=document_id,updateStamp=int(model.GetUpdateStamp()),components=nodes,mates=[self.session._mate_entry(m) for m in self.session._mates()],transformConvention='SOLIDWORKS MathTransform: rotation column-major 0..8, translation metres 9..11, scale 12',readOnly=True))
+        if operation=='sketch_face':
+            model=self.documents[document_id]
+            require(self.owners.get(document_id)==project_id and int(model.GetType())==1,'READ_ONLY_DOCUMENT','Make an independent project-owned part before editing faces.')
+            require(len(binding.wrap(model,self.session._mod.IPartDoc).GetBodies2(0,False) or ())==1,'SINGLE_BODY_REQUIRED','Face features currently require a single solid body. Explicit multi-body feature scope is not implemented.')
+            require(set(args)=={'reference','name','mode','depth','profile'} and isinstance(args['reference'],str) and re.fullmatch(r'face:[0-9a-f]{32}',args['reference']) and isinstance(args['name'],str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9 _-]{0,79}',args['name']) and args['mode'] in ('add','cut') and numeric(args['depth']) and args['depth']>0,'INVALID_ARGUMENTS','Invalid face feature parameters.')
+            profile=args['profile'];kind=profile.get('kind') if isinstance(profile,dict) else None
+            require(kind in ('circle','rectangle') and set(profile)==({'kind','center','diameter'} if kind=='circle' else {'kind','corner1','corner2'}),'INVALID_ARGUMENTS','Use a bounded circle or rectangle profile.')
+            for point in ([profile['center']] if kind=='circle' else [profile['corner1'],profile['corner2']]):require(isinstance(point,list) and len(point)==2 and all(numeric(v) for v in point),'INVALID_ARGUMENTS','Invalid face sketch coordinates.')
+            require((numeric(profile['diameter']) and profile['diameter']>0) if kind=='circle' else all(abs(a-b)>=0.001 for a,b in zip(profile['corner1'],profile['corner2'])),'INVALID_ARGUMENTS','Use a positive circle diameter or nonzero rectangle sides.')
+            self.view.resolve(model,args['reference'],'face')
+            checkpoint=self.checkpoint(document_id,folder)
+            old=self.session._sw.GetUserPreferenceToggle(SW_TOGGLE_INPUT_DIM_VAL_ON_CREATE)
+            try:
+                self.session._sw.SetUserPreferenceToggle(SW_TOGGLE_INPUT_DIM_VAL_ON_CREATE,False)
+                sys.__stdout__.write(json.dumps(dict(progress='Creating constrained sketch on the selected native face…'))+'\n');sys.__stdout__.flush()
+                result=self.session.run_guarded(self.view.sketch,model,args)
+                sys.__stdout__.write(json.dumps(dict(progress='Rebuilding and checking the native face feature…'))+'\n');sys.__stdout__.flush()
+                self.session.run_guarded(self.session.rebuild)
+                details=self.details(document_id)
+                require(details['validation']['passed'],'VALIDATION_FAILED','Native face feature checks failed; inspect the retained checkpoint.')
+                return dict(ok=True,checkpointId=checkpoint,data=dict(**details,featureResult=result))
+            except Exception as exc:raise Fault('FACE_FEATURE_STOPPED',str(exc),dict(documentId=document_id),checkpoint) from exc
+            finally:self.session._sw.SetUserPreferenceToggle(SW_TOGGLE_INPUT_DIM_VAL_ON_CREATE,old)
         if operation=='list_checkpoints':
             if self.owners.get(document_id)==project_id and self.documents[document_id].GetPathName():self.working_asset(document_id,project_id)
             model_id=self.models.get(document_id)

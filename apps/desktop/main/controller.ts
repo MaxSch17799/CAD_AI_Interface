@@ -49,7 +49,7 @@ export class Controller {
     sessions: [],
     providers: [],
     platform: process.platform,
-    appVersion: "0.4.0",
+    appVersion: "0.5.0",
     python: "Not probed; FreeCAD uses its own embedded Python.",
     timestamp: "",
   };
@@ -60,6 +60,11 @@ export class Controller {
   private busy = false;
   private task?: AppSnapshot["task"];
   private approvedPlan?: CadPlan;
+  private viewportSelection?: {
+    projectId: string;
+    binding: CadBinding;
+    data: unknown;
+  };
   private abort?: AbortController;
   private pending = new Map<
     string,
@@ -111,6 +116,46 @@ export class Controller {
         const project =
           this.projects.find((p) => p.id === this.taskProjectId) ??
           this.project();
+        if (entry.operation === "inspect_reference")
+          this.viewportSelection = entry.result.ok
+            ? {
+                projectId: project.id,
+                binding: { ...entry.binding },
+                data: entry.result.data,
+              }
+            : undefined;
+        if (entry.operation === "get_viewport" && !entry.result.ok)
+          this.viewportSelection = undefined;
+        if (
+          [
+            "build_part",
+            "modify_part",
+            "sketch_face",
+            "restore_checkpoint",
+            "import_part",
+            "open_project_part",
+          ].includes(entry.operation)
+        )
+          this.viewportSelection = undefined;
+        if (
+          entry.operation === "get_viewport" &&
+          entry.result.ok &&
+          this.viewportSelection
+        ) {
+          const selected = this.viewportSelection.data as {
+            updateStamp?: number;
+            snapshotId?: string;
+          };
+          const view = entry.result.data as {
+            updateStamp?: number;
+            snapshotId?: string;
+          };
+          if (
+            selected.updateStamp !== view.updateStamp ||
+            selected.snapshotId !== view.snapshotId
+          )
+            this.viewportSelection = undefined;
+        }
         project.operations.push(entry);
         project.operations = project.operations.slice(-500);
         this.store.save(project);
@@ -262,6 +307,7 @@ export class Controller {
     if (!this.projects.some((p) => p.id === id))
       throw new Error("Unknown project");
     this.activeId = id;
+    this.viewportSelection = undefined;
     this.publish();
     return this.snapshot();
   }
@@ -311,6 +357,7 @@ export class Controller {
     )
       throw new Error("CAD target is unavailable.");
     this.project().binding = { ...binding };
+    this.viewportSelection = undefined;
     this.project().threadId = undefined;
     this.store.save(this.project());
     this.publish();
@@ -414,8 +461,29 @@ export class Controller {
       const session = this.diagnostics.sessions.find(
         (s) => s.id === binding?.sessionId,
       );
-      const operations = session?.capabilities ?? [];
+      const targetDocument = session?.documents.find(
+        (d) => d.id === binding?.documentId,
+      );
+      const operations = (session?.capabilities ?? []).filter(
+        (op) =>
+          op !== "get_viewport" &&
+          (targetDocument?.kind !== "assembly" ||
+            [
+              "list_documents",
+              "get_model_state",
+              "get_selection",
+              "get_assembly_structure",
+              "list_project_parts",
+              "open_project_part",
+            ].includes(op)),
+      );
       const context = JSON.stringify({
+        selectedGeometry:
+          this.viewportSelection?.projectId === p.id &&
+          JSON.stringify(this.viewportSelection.binding) ===
+            JSON.stringify(binding)
+            ? this.viewportSelection.data
+            : undefined,
         requirements: p.requirements,
         decisions: p.decisions,
         binding,
@@ -768,6 +836,13 @@ export class Controller {
         clearTimeout(timer);
         signal.removeEventListener("abort", cancel);
         this.pending.delete(approval.id);
+        this.progress(
+          decision.allow
+            ? `Approved ${approval.operation.replaceAll("_", " ")}. Preparing the native operation…`
+            : decision.feedback
+              ? "Changes requested. The previous operation was not applied."
+              : "Operation declined or approval expired. No new operation started.",
+        );
         this.publish();
         resolve(decision);
       };
@@ -786,6 +861,9 @@ export class Controller {
     const pending = this.pending.get(id);
     if (!pending) throw new Error("Approval expired or was already used.");
     pending.resolve({ allow, feedback: allow ? undefined : feedback });
+  }
+  clearGeometrySelection() {
+    this.viewportSelection = undefined;
   }
   async cancel() {
     this.abort?.abort();

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopApi, AppEvent } from "../../../packages/shared-types/src";
 const api: DesktopApi = {
   snapshot: () => ipcRenderer.invoke("app:snapshot"),
+  clearGeometrySelection: () => ipcRenderer.invoke("cad:clear-selection"),
   diagnose: () => ipcRenderer.invoke("app:diagnose"),
   launchCad: (program) => ipcRenderer.invoke("cad:launch", program),
   createProject: (name) => ipcRenderer.invoke("project:create", name),

@@ -139,7 +139,19 @@ export class ToolBroker {
         operation,
         binding: { ...binding },
         startedAt: new Date().toISOString(),
-        result,
+        result:
+          operation === "get_viewport" && result.ok
+            ? {
+                ok: true,
+                data: Object.fromEntries(
+                  Object.entries(
+                    (result.data ?? {}) as Record<string, unknown>,
+                  ).filter(
+                    ([key]) => !["faces", "edges", "bodies"].includes(key),
+                  ),
+                ),
+              }
+            : result,
       });
       return result;
     } catch (error) {

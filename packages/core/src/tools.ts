@@ -42,6 +42,55 @@ export const plateSchema = z
       });
   });
 export const operationSchemas = {
+  get_viewport: z.object({}).strict(),
+  inspect_reference: z
+    .object({ reference: z.string().regex(/^(face|edge):[0-9a-f]{32}$/) })
+    .strict(),
+  get_assembly_structure: z.object({}).strict(),
+  sketch_face: z
+    .object({
+      reference: z.string().regex(/^face:[0-9a-f]{32}$/),
+      name: z.string().regex(/^[A-Za-z][A-Za-z0-9 _-]{0,79}$/),
+      mode: z.enum(["add", "cut"]),
+      depth: mm,
+      profile: z.discriminatedUnion("kind", [
+        z
+          .object({
+            kind: z.literal("circle"),
+            center: z.tuple([
+              z.number().finite().min(-10000).max(10000),
+              z.number().finite().min(-10000).max(10000),
+            ]),
+            diameter: mm,
+          })
+          .strict(),
+        z
+          .object({
+            kind: z.literal("rectangle"),
+            corner1: z.tuple([
+              z.number().finite().min(-10000).max(10000),
+              z.number().finite().min(-10000).max(10000),
+            ]),
+            corner2: z.tuple([
+              z.number().finite().min(-10000).max(10000),
+              z.number().finite().min(-10000).max(10000),
+            ]),
+          })
+          .strict(),
+      ]),
+    })
+    .strict()
+    .superRefine((args, ctx) => {
+      if (
+        args.profile.kind === "rectangle" &&
+        (Math.abs(args.profile.corner1[0] - args.profile.corner2[0]) < 0.001 ||
+          Math.abs(args.profile.corner1[1] - args.profile.corner2[1]) < 0.001)
+      )
+        ctx.addIssue({
+          code: "custom",
+          message: "Rectangle sides must be at least 0.001 mm.",
+        });
+    }),
   list_project_parts: z.object({}).strict(),
   open_project_part: z.object({ assetId: z.string().uuid() }).strict(),
   import_part: z
@@ -79,6 +128,7 @@ export const operationSchemas = {
     .strict(),
 } satisfies Record<Operation, z.ZodType>;
 export const writeOperations = new Set<Operation>([
+  "sketch_face",
   "import_part",
   "save_project_part",
   "build_part",
@@ -91,6 +141,14 @@ export const writeOperations = new Set<Operation>([
   "create_checkpoint",
 ]);
 const descriptions: Record<Operation, string> = {
+  get_viewport:
+    "Read a bounded local display mesh mapped to native faces/edges. Display tessellation is not manufacturing geometry.",
+  inspect_reference:
+    "Inspect an exact native face or edge captured in the in-app 3D view. Tokens are bound to that document and geometry revision. Returns native area/length and a planar face frame in millimetres. Rejects stale picks.",
+  sketch_face:
+    "Create a fully defined circle or rectangle on an exact selected planar face of a project-owned SOLIDWORKS part, then add or cut material by a blind positive depth. Use the reference returned by in-app selection. Profile coordinates are millimetres in that face's returned frame: origin + u*x + v*y. The worker resolves the exact face and actual sketch transform; it checkpoints before changes and validates after rebuild. The selected face must still be unchanged. Unsupported on curved faces or assembly components. Changes remain unsaved until working-save.",
+  get_assembly_structure:
+    "Read native assembly component instances, configurations, placements, suppressed/unresolved status and mates without loading missing/lightweight components. This does not create, move or mate components.",
   list_project_parts:
     "List this project's native working parts and saved revisions. Asset IDs are scoped to this project; no arbitrary paths.",
   open_project_part:
@@ -129,14 +187,16 @@ const descriptions: Record<Operation, string> = {
     "Restore an explicit recovery checkpoint. Cancellation is separate from rollback.",
 };
 export function discoverTools(operations: Operation[]): AgentTool[] {
-  return operations.map((name) => ({
-    name,
-    description: descriptions[name],
-    inputSchema: z.toJSONSchema(operationSchemas[name]) as Record<
-      string,
-      unknown
-    >,
-  }));
+  return operations
+    .filter((name) => name !== "get_viewport")
+    .map((name) => ({
+      name,
+      description: descriptions[name],
+      inputSchema: z.toJSONSchema(operationSchemas[name]) as Record<
+        string,
+        unknown
+      >,
+    }));
 }
 export function proposalTool(operations: Operation[]): AgentTool | undefined {
   const writes = operations.filter((op) => writeOperations.has(op));

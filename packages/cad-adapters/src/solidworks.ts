@@ -11,6 +11,10 @@ import type {
 } from "../../shared-types/src";
 
 const supported = new Set([
+  "get_viewport",
+  "inspect_reference",
+  "sketch_face",
+  "get_assembly_structure",
   "list_documents",
   "get_model_state",
   "get_selection",
@@ -155,9 +159,13 @@ export class SolidworksAdapter implements CadAdapter {
           this.stop(
             "SOLIDWORKS API timed out. Dismiss any native modal dialog, then check connections.",
           ),
-        ["build_part", "modify_part"].includes(request?.operation ?? "")
+        ["build_part", "modify_part", "sketch_face"].includes(
+          request?.operation ?? "",
+        )
           ? 900_000
           : [
+                "get_viewport",
+                "get_assembly_structure",
                 "export_step",
                 "save_native",
                 "create_checkpoint",
@@ -249,6 +257,7 @@ export class SolidworksAdapter implements CadAdapter {
         ok: false,
         error: {
           code: [
+            "sketch_face",
             "build_part",
             "modify_part",
             "export_step",

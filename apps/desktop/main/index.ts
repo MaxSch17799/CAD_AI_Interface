@@ -112,6 +112,7 @@ async function start() {
     });
   }
   handle("app:snapshot", () => controller.snapshot());
+  handle("cad:clear-selection", () => controller.clearGeometrySelection());
   handle("app:diagnose", () => controller.diagnose());
   handle("cad:launch", (program) => {
     if (controller.snapshot().busy)
