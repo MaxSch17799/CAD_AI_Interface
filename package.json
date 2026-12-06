@@ -1,6 +1,6 @@
 {
   "name": "cad-copilot",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "Local AI engineering workspace for native CAD automation",
@@ -27,6 +27,8 @@
     },
     "files": [
       "dist/**/*",
+      "licenses/**/*",
+      "THIRD_PARTY_NOTICES.md",
       "package.json"
     ],
     "extraResources": [
@@ -61,6 +63,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
+    "three": "^0.187.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -68,6 +71,7 @@
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import Markdown from "react-markdown";
 import {
@@ -40,6 +40,10 @@ import type {
 } from "../../../../packages/shared-types/src";
 import { ACCEPTANCE_PLATE } from "../../../../packages/shared-types/src";
 import "./styles.css";
+const CadModelView = lazy(() =>
+  import("./CadModelView").then((module) => ({ default: module.CadModelView })),
+);
+import { AssemblyStructure } from "./AssemblyStructure";
 declare global {
   interface Window {
     cadCopilot: DesktopApi;
@@ -257,6 +261,8 @@ function App() {
   const [checking, setChecking] = useState(false);
   const [left, setLeft] = useState(true);
   const [right, setRight] = useState(true);
+  const [showModel, setShowModel] = useState(false);
+  const [modelFocus, setModelFocus] = useState(false);
   const [settings, setSettings] = useState(false);
   const [result, setResult] = useState<ToolResult>();
   const [tab, setTab] = useState<"inspector" | "diagnostics">("inspector");
@@ -342,6 +348,24 @@ function App() {
   const currentProject = snapshot?.projects.find(
     (p) => p.id === snapshot.activeProjectId,
   );
+  const currentCad = snapshot?.diagnostics.sessions.find(
+    (s) => s.id === currentProject?.binding?.sessionId,
+  );
+  const previewAvailable = Boolean(
+    currentCad?.capabilities.includes("get_viewport") &&
+    currentCad.documents.some(
+      (d) => d.id === currentProject?.binding?.documentId,
+    ),
+  );
+  useEffect(() => {
+    setShowModel(previewAvailable);
+    setModelFocus(previewAvailable);
+  }, [
+    currentProject?.id,
+    currentProject?.binding?.sessionId,
+    currentProject?.binding?.documentId,
+    previewAvailable,
+  ]);
   useEffect(() => {
     setResult(undefined);
     setFiles([]);
@@ -731,7 +755,9 @@ function App() {
           </button>
         </header>
         <div className="workbody">
-          <main className="chat">
+          <main
+            className={`chat ${modelFocus && showModel ? "model-focused" : ""}`}
+          >
             <div className="chat-heading">
               <div>
                 <div className="eyebrow">ENGINEERING SESSION</div>
@@ -797,6 +823,85 @@ function App() {
                   </button>
                 )}
             </div>
+            <div className="workspace-view-tabs">
+              <button
+                className={showModel ? "active" : ""}
+                onClick={() => setShowModel(true)}
+              >
+                <Box size={13} /> Model &amp; chat
+              </button>
+              <button
+                className={!showModel ? "active" : ""}
+                onClick={() => setShowModel(false)}
+              >
+                Conversation
+              </button>
+              {showModel && (
+                <button
+                  className="focus-model"
+                  onClick={() => setModelFocus((v) => !v)}
+                >
+                  {modelFocus ? "Show conversation" : "Focus model"}
+                </button>
+              )}
+            </div>
+            {showModel && (
+              <Suspense
+                fallback={
+                  <div className="cad-view-placeholder">
+                    Opening the 3D workspace…
+                  </div>
+                }
+              >
+                <CadModelView
+                  key={`${project.id}:${project.binding?.sessionId}:${project.binding?.documentId}`}
+                  target={`${project.id}:${project.binding?.sessionId}:${project.binding?.documentId}`}
+                  documentId={project.binding?.documentId ?? ""}
+                  enabled={Boolean(
+                    hasDocument && cad?.capabilities.includes("get_viewport"),
+                  )}
+                  busy={snapshot.busy}
+                  editable={Boolean(
+                    nativeDocument?.writable &&
+                    nativeDocument.projectId === project.id &&
+                    !project.archivedAt &&
+                    config.mode !== "ask",
+                  )}
+                  canSketch={Boolean(
+                    cad?.capabilities.includes("sketch_face") &&
+                    nativeDocument?.kind !== "assembly",
+                  )}
+                  assembly={nativeDocument?.kind === "assembly"}
+                  unavailableReason={
+                    hasDocument && !cad?.capabilities.includes("get_viewport")
+                      ? "Embedded 3D viewing is currently available through the SOLIDWORKS modelling connection. The selected connection's inspection tools remain available in Model details."
+                      : undefined
+                  }
+                  clearSelection={() => api.clearGeometrySelection()}
+                  refreshKey={
+                    project.operations
+                      .filter((o) =>
+                        [
+                          "build_part",
+                          "modify_part",
+                          "sketch_face",
+                          "get_model_state",
+                          "open_project_part",
+                          "restore_checkpoint",
+                          "import_part",
+                        ].includes(o.operation),
+                      )
+                      .at(-1)?.id ?? ""
+                  }
+                  run={async (op, args = {}) => {
+                    const r = await api.runTool(op, args);
+                    if (op !== "get_viewport" && op !== "inspect_reference")
+                      setResult(r);
+                    return r;
+                  }}
+                />
+              </Suspense>
+            )}
             <div className="messages">
               {!project.messages.length ? (
                 <div className="welcome">
@@ -1223,9 +1328,17 @@ function App() {
                   </h3>
                   <p className="muted small">
                     {hasDocument
-                      ? "Refresh to read the native feature tree, measurements and checks. Geometry is displayed in your CAD application."
+                      ? "The 3D view shows the selected native model. Refresh details for native features, measurements and checks."
                       : "Choose an open document above, or describe a new part in the chat. Details appear after a native part is created."}
                   </p>
+                  {nativeDocument?.kind === "assembly" &&
+                    cad?.capabilities.includes("get_assembly_structure") && (
+                      <AssemblyStructure
+                        key={nativeDocument.id}
+                        busy={snapshot.busy}
+                        run={(op, args = {}) => api.runTool(op, args)}
+                      />
+                    )}
                   <div className="tool-grid">
                     <button
                       disabled={
@@ -1250,6 +1363,7 @@ function App() {
                     <button
                       disabled={
                         !hasDocument ||
+                        nativeDocument?.kind === "assembly" ||
                         !(
                           cad?.capabilities.includes("validate_plate") ||
                           cad?.capabilities.includes("validate_model")
@@ -1270,6 +1384,7 @@ function App() {
                       disabled={
                         !hasDocument ||
                         !cad?.capabilities.includes("create_checkpoint") ||
+                        nativeDocument?.kind === "assembly" ||
                         snapshot.busy
                       }
                       onClick={() => tool("create_checkpoint")}
@@ -1325,33 +1440,38 @@ function App() {
                       </button>
                     </details>
                   )}
-                  {hasDocument && cad?.capabilities.includes("export_step") && (
-                    <button
-                      className="wide"
-                      disabled={snapshot.busy}
-                      onClick={() =>
-                        tool("export_step", {
-                          filename: `part-${Date.now()}.step`,
-                        })
-                      }
-                    >
-                      <FolderOpen size={14} /> Export STEP to project
-                    </button>
-                  )}
-                  {hasDocument && cad?.capabilities.includes("save_native") && (
-                    <button
-                      className="wide"
-                      disabled={snapshot.busy || Boolean(project.archivedAt)}
-                      onClick={() =>
-                        tool("save_native", {
-                          filename: `part-${Date.now()}.sldprt`,
-                        })
-                      }
-                    >
-                      <FolderOpen size={14} /> Save native copy to project
-                    </button>
-                  )}
                   {hasDocument &&
+                    nativeDocument?.kind !== "assembly" &&
+                    cad?.capabilities.includes("export_step") && (
+                      <button
+                        className="wide"
+                        disabled={snapshot.busy}
+                        onClick={() =>
+                          tool("export_step", {
+                            filename: `part-${Date.now()}.step`,
+                          })
+                        }
+                      >
+                        <FolderOpen size={14} /> Export STEP to project
+                      </button>
+                    )}
+                  {hasDocument &&
+                    nativeDocument?.kind !== "assembly" &&
+                    cad?.capabilities.includes("save_native") && (
+                      <button
+                        className="wide"
+                        disabled={snapshot.busy || Boolean(project.archivedAt)}
+                        onClick={() =>
+                          tool("save_native", {
+                            filename: `part-${Date.now()}.sldprt`,
+                          })
+                        }
+                      >
+                        <FolderOpen size={14} /> Save native copy to project
+                      </button>
+                    )}
+                  {hasDocument &&
+                    nativeDocument?.kind !== "assembly" &&
                     cad?.capabilities.includes("import_part") &&
                     !(
                       nativeDocument?.writable &&
@@ -1716,9 +1836,9 @@ function App() {
               </button>
             </div>
             <p className="muted small">
-              Voice, drawing attachments, 3D preview, and general SolidWorks
-              modelling are planned. This version exposes the reference FreeCAD
-              workflow.
+              SOLIDWORKS supports native part modelling, embedded 3D viewing and
+              planar face sketches. Assembly viewing is read-only. Voice and
+              drawing attachments are planned.
             </p>
             <Dialog.Close asChild>
               <button className="primary wide">Done</button>

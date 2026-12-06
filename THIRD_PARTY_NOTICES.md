@@ -20,5 +20,8 @@ Runtime dependencies are installed through npm and pinned in package-lock.json. 
 | Electron Builder                      | MIT                                                    |
 | Playwright                            | Apache-2.0                                             |
 | esbuild / tsx / Prettier              | MIT                                                    |
+| Three.js                              | MIT; full notice in licenses/three.LICENSE             |
+
+The embedded native model viewer uses Three.js 0.187.0 and its OrbitControls addon. Its upstream MIT notice is preserved in licenses/three.LICENSE and included with the packaged application. It renders native display tessellation; no CAD engine is bundled with it.
 
 The repository is private by package configuration. The owner has not selected a source-code distribution licence; do not infer an open-source licence from the development tools. Review the dependency notices and any adopted upstream code before public distribution. Installer signing and distribution qualification are not complete.
