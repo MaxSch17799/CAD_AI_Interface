@@ -2,6 +2,8 @@
 
 The complete requested scope is preserved in PROJECT_BRIEF.txt. Each phase must retain working builds and distinguish live results from contract/mock tests.
 
+The next delivery order is defined in the [engineering workbench and reliability plan](docs/engineering-workbench-plan.md), supported by the [0.7 reliability audit](docs/reliability-audit-2026-12-06.md) and [expanded tool research](docs/engineering-tool-research-2026-12-06.md). First: inspection/activity/recovery and usage accounting; then general chat decisions, project files/ZIPs, unit-aware calculations/tables, and staged reference-guided native modelling. The existing larger feature backlog remains below.
+
 Version 0.7 starts the multimodal phase: public web research, project downloads/attachments, actual image/PDF-page vision, source-preserving reference library, calibrated orthographic estimates and reviewed standalone STEP import are implemented. The live agent autonomously gathered and inspected a Peli manufacturer catalogue. Next: source-linked dimension annotations, native reference-plane sketch pictures, visual overlay comparison, arbitrary constrained profiles and reference-guided reconstruction acceptance. Voice remains planned. See [reference workflow](docs/reference-workflow.md).
 
 | Phase                           | Current state                                                                                                                                                                                        | Exit criteria / next work                                                                                                                                                    |
