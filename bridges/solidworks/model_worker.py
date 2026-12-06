@@ -17,17 +17,21 @@ import sys
 import threading
 import queue
 import uuid
+import base64
+from project_files import ProjectFiles
 
 sys.path.insert(0, str(Path(__file__).parent / 'vendor'))
 import pythoncom
+from win32com.client import VARIANT
 from solidworks_mcp import binding
 from solidworks_mcp.session import SolidWorksSession
 from solidworks_mcp.constants import SW_TOGGLE_INPUT_DIM_VAL_ON_CREATE, SW_PREF_DEFAULT_TEMPLATE_PART
 
 OPERATIONS = ['list_documents', 'get_model_state', 'get_selection', 'build_part', 'modify_part',
               'inspect_geometry', 'validate_model', 'save_native', 'export_step',
-              'create_checkpoint', 'restore_checkpoint']
-ACTIONS = {'box', 'cylinder', 'disc', 'profile', 'hole', 'pocket', 'fillet', 'chamfer', 'shell', 'dimension', 'linear_pattern'}
+              'create_checkpoint', 'restore_checkpoint', 'list_project_parts', 'open_project_part',
+              'import_part', 'save_project_part', 'list_checkpoints']
+ACTIONS = {'box', 'cylinder', 'disc', 'profile', 'revolve', 'loft', 'hole', 'pocket', 'fillet', 'chamfer', 'shell', 'dimension', 'linear_pattern'}
 
 def now(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
@@ -59,12 +63,28 @@ def validate_steps(steps):
       'fillet': {'action','name','radius','edges'}, 'chamfer': {'action','name','distance','edges'},
       'shell': {'action','thickness','openFace'}, 'dimension': {'action','dimension','value'},
       'linear_pattern': {'action','count','spacing','direction','feature'},
+      'revolve': {'action','name','points','angle'}, 'loft': {'action','name','profiles','heights'},
     }
     names = set()
     for step in steps:
         require(isinstance(step, dict) and step.get('action') in ACTIONS, 'INVALID_PLAN', 'Unknown feature action.')
         require(set(step) <= allowed[step['action']], 'INVALID_PLAN', 'Unknown feature parameter.')
+        if step['action'] == 'revolve':
+            pts=step.get('points')
+            require(numeric(step.get('angle')) and 0 < step['angle'] <= 360, 'INVALID_PLAN', 'Revolve angle must be in (0, 360].')
+            require(isinstance(pts,list) and 3 <= len(pts) <= 128 and all(isinstance(p,list) and len(p)==2 and all(numeric(v) for v in p) and p[0]>=0 for p in pts), 'INVALID_PLAN', 'Revolve needs a closed radial profile with nonnegative radii.')
+        if step['action'] == 'loft':
+            profiles,heights=step.get('profiles'),step.get('heights')
+            require(isinstance(profiles,list) and isinstance(heights,list) and 2 <= len(profiles) <= 12 and len(profiles)==len(heights), 'INVALID_PLAN', 'Use matching loft profiles and heights.')
+            require(all(numeric(h) and h>=0 for h in heights) and heights[0]==0 and all(a<b for a,b in zip(heights,heights[1:])), 'INVALID_PLAN', 'Loft heights must start at zero and strictly increase.')
+            polygon=isinstance(profiles[0],list)
+            for profile in profiles:
+                if polygon:
+                    require(isinstance(profile,list) and 3 <= len(profile) <= 128 and len(profile)==len(profiles[0]) and all(isinstance(p,list) and len(p)==2 and all(numeric(v) for v in p) for p in profile), 'INVALID_PLAN', 'Use polygons with matching vertex counts.')
+                else:
+                    require(isinstance(profile,dict) and set(profile)=={'center','diameter'} and isinstance(profile['center'],list) and len(profile['center'])==2 and all(numeric(v) for v in profile['center']) and numeric(profile['diameter']) and profile['diameter']>0, 'INVALID_PLAN', 'Use circles with a finite center and positive diameter.')
         for key, value in step.items():
+            if key in ('profiles','heights'):continue # bounded and validated above
             if key == 'name':
                 require(isinstance(value, str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9 _-]{0,79}',value), 'INVALID_PLAN', 'Use a simple native feature name.')
                 require(value not in names, 'INVALID_PLAN', 'Native feature names must be unique.')
@@ -89,6 +109,10 @@ class BoundSession(SolidWorksSession):
         require(model is not None,'CREATE_FAILED','The configured template could not create a native part.')
         self._model=model
         return dict(ok=True,title=model.GetTitle())
+    def _select_edges(self,body,selector='all'):
+        if str(selector).startswith('selection:'):
+            return self.selection_resolver(self._model,str(selector))
+        return super()._select_edges(body,selector)
 
 class Driver:
     def __init__(self, workspace):
@@ -96,13 +120,16 @@ class Driver:
         require(len(pids) == 1, 'NOT_READY', 'Start exactly one licensed SOLIDWORKS instance, then check connections.')
         self.session = BoundSession()
         self.session.connect()
+        self.session.selection_resolver=self.select_references
         self.pid = int(self.session._sw.GetProcessID())
         require(self.pid == pids[0], 'AMBIGUOUS_SESSION', 'COM object belongs to a different process.')
         self.id = 'solidworks:' + str(self.pid) + ':' + uuid.uuid4().hex
         self.documents = {}  # random lifetime handles -> retained COM references; never filenames
         self.owned = set()
         self.owners = {}
+        self.models = {}
         self.checkpoints = {}
+        self.references = {}
         self.workspace = Path(workspace).resolve()
         self.workspace.mkdir(parents=True, exist_ok=True)
 
@@ -119,13 +146,19 @@ class Driver:
             present.add(match)
             path=model.GetPathName()
             owner=self.owners.get(match) or self.saved_owner(path)
+            if owner and path:
+                try: require(Path(path).resolve().parent==self.folder(owner), 'EXTERNAL_PATH','Document was saved outside its project.')
+                except (Fault,ValueError): owner=None;self.owners.pop(match,None);self.owned.discard(match)
             if owner:
                 self.owners[match]=owner
                 self.owned.add(match)
+                asset=self.repository(owner).find_path(Path(path).resolve()) if path else None
+                if asset:self.models[match]=asset['modelId']
             output.append(dict(id=match, name=model.GetTitle(), path=path, modified=bool(model.GetSaveFlag()), writable=bool(owner), projectId=owner))
         self.documents = {key: model for key, model in self.documents.items() if key in present}
         self.owned.intersection_update(present)
         self.owners={key:owner for key,owner in self.owners.items() if key in present}
+        self.models={key:value for key,value in self.models.items() if key in present}
         return output
 
     def saved_owner(self, filename):
@@ -140,7 +173,34 @@ class Driver:
             return relative.parts[0] if isinstance(entry,dict) and entry.get('kind')=='cad-copilot-native-part-v1' else None
         except (ValueError,OSError,json.JSONDecodeError): return None
 
-    def remember_file(self, project_id, path):
+    def repository(self,project_id): return ProjectFiles(self.workspace,project_id)
+
+    def select_references(self,model,selector):
+        record=self.references.get(selector)
+        require(record and identity(record['model'])==identity(model),'STALE_SELECTION','This selection belongs to a different document/connection. Select the edges again.')
+        require(int(model.GetUpdateStamp())==record['stamp'],'STALE_SELECTION','The model changed after this selection was captured. Select the edges again.')
+        extension=binding.wrap(model.Extension,self.session._mod.IModelDocExtension)
+        model.ClearSelection2(True)
+        for raw in record['references']:
+            result=extension.GetObjectByPersistReference3(VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_UI1,list(raw)))
+            obj,code=result if isinstance(result,tuple) else (result,0)
+            require(obj is not None and code==0,'STALE_SELECTION','A selected native edge is no longer available.')
+            require(binding.wrap(obj,self.session._mod.IEntity).Select4(True,None),'SELECTION_FAILED','Could not select the captured native edge.')
+        return len(record['references'])
+
+    def open_working(self,path,project_id,model_id=None):
+        found=next((m for m in self.session._open_documents() if m.GetPathName() and Path(m.GetPathName()).resolve()==path.resolve()),None)
+        if found is None:
+            result=self.session._sw.OpenDoc6(str(path),1,1,'',0,0)
+            found=binding.wrap(result[0] if isinstance(result,tuple) else result,self.session._mod.IModelDoc2)
+            require(found is not None,'OPEN_FAILED','SOLIDWORKS could not reopen the saved part.')
+        require(int(found.GetType())==1 and Path(found.GetPathName()).resolve()==path.resolve(),'OPEN_FAILED','The opened document did not match the project part.')
+        key=self.register(found,project_id,model_id)
+        self.session._sw.ActivateDoc3(found.GetTitle(),False,2,0)
+        found.ViewZoomtofit2()
+        return key
+
+    def remember_file(self, project_id, path, model_id=None, label=''):
         manifest=self.workspace / project_id / 'native-models.json'
         try: entries=json.loads(manifest.read_text(encoding='utf-8'))
         except FileNotFoundError: entries={}
@@ -148,17 +208,20 @@ class Driver:
         temporary=manifest.with_suffix('.tmp')
         temporary.write_text(json.dumps(entries,indent=2),encoding='utf-8')
         temporary.replace(manifest)
+        return self.repository(project_id).register(path,'working',model_id,label or Path(path).stem)
 
     def probe(self):
         return dict(id=self.id, program='solidworks', label='SOLIDWORKS', installed=True, running=True,
                     connected=True, ready=True, version=self.session._revision(), capabilities=OPERATIONS,
                     documents=self.refresh(), detail='Create native parts with reviewed feature plans. Existing external documents can be inspected; feature edits are limited to project-owned parts.')
 
-    def register(self, model, project_id):
+    def register(self, model, project_id, model_id=None):
         self.refresh()
         key = next(key for key, native in self.documents.items() if identity(native) == identity(model))
         self.owned.add(key)
         self.owners[key]=project_id
+        asset=self.repository(project_id).find_path(Path(model.GetPathName()).resolve()) if model.GetPathName() else None
+        self.models[key]=model_id or (asset['modelId'] if asset else str(uuid.uuid4()))
         return key
 
     def folder(self, project_id):
@@ -175,6 +238,24 @@ class Driver:
         require(not target.exists() and not target.is_symlink(), 'OUTPUT_EXISTS', 'Output exists; choose a new filename.')
         return target
 
+    def native_copy(self, model, destination):
+        original=model.GetPathName()
+        modified=bool(model.GetSaveFlag())
+        with destination.open('xb'):pass
+        code=model.SaveAs3(str(destination),0,3)
+        require(code==0 and destination.is_file() and destination.stat().st_size>0,'SAVE_FAILED','SOLIDWORKS could not write the native copy (code '+str(code)+').')
+        require(model.GetPathName()==original,'SAVE_FAILED','Native copy unexpectedly changed the source document path.')
+        if modified and not model.GetSaveFlag():model.SetSaveFlag()
+
+    def working_asset(self,document_id,project_id):
+        path=self.documents[document_id].GetPathName()
+        require(self.owners.get(document_id)==project_id and path,'READ_ONLY_DOCUMENT','Select a saved working part owned by this project.')
+        repo=self.repository(project_id)
+        asset=repo.find_path(Path(path).resolve())
+        if not asset:asset=self.remember_file(project_id,Path(path).resolve(),self.models.get(document_id))
+        self.models[document_id]=asset['modelId']
+        return asset
+
     def checkpoint(self, document_id, folder):
         model = self.documents[document_id]
         checkpoints = folder / '.checkpoints'
@@ -182,12 +263,12 @@ class Driver:
         require(checkpoints.resolve()==checkpoints, 'INVALID_PATH', 'Checkpoint directory cannot redirect to another location.')
         destination = checkpoints / (uuid.uuid4().hex + '.sldprt')
         # swSaveAsOptions_Silent | swSaveAsOptions_Copy: keep native document identity/path.
-        original = model.GetPathName()
-        model.SaveAs3(str(destination), 0, 3)
-        require(destination.is_file() and destination.stat().st_size > 0, 'CHECKPOINT_FAILED', 'Native checkpoint was not saved; plan was not started.')
-        require(model.GetPathName() == original, 'CHECKPOINT_FAILED', 'Native copy unexpectedly changed the source path; inspect before continuing.')
-        key = 'checkpoint:' + uuid.uuid4().hex
-        self.checkpoints[key] = dict(documentId=document_id, path=str(destination), createdAt=now())
+        self.native_copy(model,destination)
+        project_id=folder.parent.name
+        model_id=self.models.setdefault(document_id,str(uuid.uuid4()))
+        asset=self.repository(project_id).register(destination,'checkpoint',model_id,'Before native changes')
+        key='checkpoint:'+asset['id']
+        self.checkpoints[key]=dict(documentId=document_id,path=str(destination),createdAt=asset['createdAt'],modelId=model_id,projectId=project_id)
         return key
 
     def details(self, document_id):
@@ -198,12 +279,12 @@ class Driver:
         part = int(model.GetType()) == 1
         bodies, props = [], None
         if part:
-            props = self.session.get_mass_properties()['mass_properties']
             native = binding.wrap(model, self.session._mod.IPartDoc).GetBodies2(0, False) or ()
             for body in native:
                 body = binding.wrap(body, self.session._mod.IBody2)
                 mass = body.GetMassProperties(1.0)
                 bodies.append(dict(name=body.Name, volumeMm3=mass[3]*1e9, checkCode=int(body.Check2())))
+            if bodies:props=self.session.get_mass_properties()['mass_properties']
         errors = [f for f in features if f.get('error') and not f['error'].get('warning')]
         checks = [dict(requirement='Native solid bodies', status='passed' if bodies else 'not_evaluated', measured=len(bodies), method='IPartDoc.GetBodies2, including hidden solid bodies'),
                   dict(requirement='Solid body integrity', status=('passed' if all(b['checkCode']==0 for b in bodies) else 'failed') if bodies else 'not_evaluated', method='IBody2.Check2; zero means no body check errors'),
@@ -214,7 +295,7 @@ class Driver:
         return dict(documentId=document_id, documentName=model.GetTitle(), name=model.GetTitle(), path=model.GetPathName(),
                     modified=bool(model.GetSaveFlag()), writable=document_id in self.owned, projectId=self.owners.get(document_id), features=features, solidBodies=bodies,
                     configuration=configuration.Name if configuration else None, units='mm / mm^3',
-                    massProperties=props, readAt=now(), underDefinedSketches=tree['under_defined_sketches'],
+                    massProperties=props, readAt=now(), updateStamp=int(model.GetUpdateStamp()), modelId=self.models.get(document_id), underDefinedSketches=tree['under_defined_sketches'],
                     validation=dict(passed=bool(bodies) and not errors and all(b['checkCode']==0 for b in bodies), checks=checks))
 
     def step(self, step):
@@ -224,6 +305,8 @@ class Driver:
         if action == 'cylinder': return s.add_cylinder(step['diameter'], step['height'], name)
         if action == 'disc': return s.add_disc(step['diameter'], step['thickness'], name)
         if action == 'profile': return s.add_extruded_profile(step['points'],step['depth'],name,step.get('cornerRadius'))
+        if action == 'revolve': return s.add_revolved_profile(step['points'],step['angle'],name)
+        if action == 'loft': return s.add_lofted_solid([p if isinstance(p,list) else {'center_mm':p['center'],'diameter_mm':p['diameter']} for p in step['profiles']],step['heights'],name)
         if action == 'hole': return s.add_hole_on_face(step['diameter'],step['face'],*step['center'],step.get('depth'),name)
         if action == 'pocket': return s.cut_profile_on_face(step['points'],step['face'],step.get('depth'),name,step.get('cornerRadius'))
         if action == 'fillet': return s.add_fillet(step['radius'],step['edges'],name)
@@ -243,6 +326,28 @@ class Driver:
         project_id=request.get('projectId','local')
         folder = self.folder(project_id)
         if operation == 'list_documents': return dict(ok=True,data=dict(documents=documents))
+        repo=self.repository(project_id)
+        if operation=='list_project_parts':
+            # Migrate recognised v0.3 working files before listing them.
+            for key,owner in list(self.owners.items()):
+                if owner==project_id and self.documents[key].GetPathName():self.working_asset(key,project_id)
+            return dict(ok=True,data=dict(files=repo.list(kinds=['working','revision'])))
+        if operation=='open_project_part':
+            asset,path=repo.resolve(args['assetId'])
+            require(asset['kind']=='working','IMMUTABLE_REVISION','Use checkpoint restore to open a saved revision as a new working copy.')
+            key=self.open_working(path,project_id,asset['modelId'])
+            return dict(ok=True,data=dict(**self.details(key),assetId=asset['id']))
+        if operation=='restore_checkpoint' and str(args.get('checkpointId','')).startswith(('checkpoint:','revision:')):
+            asset,source=repo.resolve(args['checkpointId'].split(':',1)[1])
+            require(asset['kind'] in ('checkpoint','revision'),'CHECKPOINT_NOT_FOUND','This asset is not a recovery snapshot.')
+            target=folder/('restored-'+uuid.uuid4().hex+'.sldprt')
+            with source.open('rb') as src,target.open('xb') as dest:shutil.copyfileobj(src,dest)
+            require(repo.fingerprint(target)==(asset['sha256'],asset['bytes']),'INTEGRITY_FAILED','The recovery copy did not match the verified snapshot.')
+            working=self.remember_file(project_id,target,asset['modelId'],'Restored '+asset['label'])
+            restored=self.open_working(target,project_id,asset['modelId'])
+            return dict(ok=True,data=dict(**self.details(restored),assetId=working['id'],previousDocumentId=document_id,originalDocumentStillOpen=document_id in self.documents))
+        if operation=='list_checkpoints' and document_id=='__new__':
+            return dict(ok=True,data=dict(checkpoints=repo.list(kinds=['checkpoint','revision'])))
         if operation == 'build_part':
             require(document_id == '__new__', 'NEW_PART_REQUIRED', 'Choose Create a new part before building.')
             require(set(args) == {'name','steps'} and re.fullmatch(r'[A-Za-z][A-Za-z0-9 _-]{0,79}',args['name']), 'INVALID_PLAN','Invalid part name or plan.')
@@ -256,6 +361,34 @@ class Driver:
         else:
             require(document_id in self.documents, 'DOCUMENT_CLOSED', 'The selected native document is no longer open.')
             self.session._model = self.documents[document_id]
+        if request.get('expectedUpdateStamp') is not None:
+            require(request['expectedUpdateStamp']==int(self.documents[document_id].GetUpdateStamp()),'PLAN_STALE','The model changed after this plan was prepared. Request a revised plan before applying it.')
+        if operation=='list_checkpoints':
+            if self.owners.get(document_id)==project_id and self.documents[document_id].GetPathName():self.working_asset(document_id,project_id)
+            model_id=self.models.get(document_id)
+            return dict(ok=True,data=dict(checkpoints=repo.list(model_id,kinds=['checkpoint','revision']) if model_id else []))
+        if operation=='import_part':
+            source=self.documents[document_id]
+            source_path=source.GetPathName()
+            require(int(source.GetType())==1 and source_path and Path(source_path).suffix.lower()=='.sldprt','SAVED_PART_REQUIRED','Open and save a native SLDPRT before making an editable project copy.')
+            require(not source.GetDependencies2(True,False,False),'DEPENDENCIES_UNSUPPORTED','This part has external file references. Independent copying/relinking of referenced parts is not implemented yet; the source was not changed.')
+            before=ProjectFiles.fingerprint(Path(source_path))
+            target=self.path(folder,re.sub(r'[^A-Za-z0-9_-]','-',args['name'])+'-'+uuid.uuid4().hex[:8]+'.sldprt','sldprt')
+            self.native_copy(source,target)
+            require(ProjectFiles.fingerprint(Path(source_path))==before,'SOURCE_CHANGED','The external source file changed during import; inspect it before continuing.')
+            asset=self.remember_file(project_id,target,label=args['name'])
+            key=self.open_working(target,project_id,asset['modelId'])
+            return dict(ok=True,data=dict(**self.details(key),assetId=asset['id'],sourcePreserved=True,sourceSha256=before[0]))
+        if operation=='save_project_part':
+            asset=self.working_asset(document_id,project_id)
+            _,working=repo.resolve(asset['id'])
+            revision_path=folder/'.revisions'/(uuid.uuid4().hex+'.sldprt')
+            self.native_copy(self.documents[document_id],revision_path)
+            revision=repo.register(revision_path,'revision',asset['modelId'],args.get('label','Saved revision'),asset['id'])
+            code=self.documents[document_id].SaveAs3(str(working),0,1)
+            require(code==0 and not self.documents[document_id].GetSaveFlag(),'SAVE_FAILED','The immutable revision is retained, but saving the working part failed (code '+str(code)+').')
+            repo.register(working,'working',asset['modelId'],asset['label'])
+            return dict(ok=True,data=dict(**self.details(document_id),revision=revision,assetId=asset['id']))
         if operation in ('build_part','modify_part'):
             require(self.owners.get(document_id)==project_id, 'READ_ONLY_DOCUMENT','This project can modify native parts it created. Choose Create a new part, or work in the project that owns this model. External documents are available for inspection.')
             validate_steps(args['steps'])
@@ -282,7 +415,7 @@ class Driver:
                     target = self.path(folder, filename, 'sldprt')
                     self.session.save_part(str(target))
                     require(Path(self.documents[document_id].GetPathName()).resolve()==target.resolve(), 'SAVE_FAILED','The native part did not adopt its saved path.')
-                    self.remember_file(project_id,target)
+                    self.remember_file(project_id,target,self.models.get(document_id))
                     details = self.details(document_id)
                 self.session._sw.ActivateDoc3(self.documents[document_id].GetTitle(), False, 2, 0)
                 self.documents[document_id].ViewZoomtofit2()
@@ -295,10 +428,23 @@ class Driver:
         if operation == 'get_selection':
             model = self.documents[document_id]
             manager = binding.wrap(model.SelectionManager,self.session._mod.ISelectionMgr)
-            selected=[]
+            selected=[];references=[]
+            extension=binding.wrap(model.Extension,self.session._mod.IModelDocExtension)
             for i in range(1, manager.GetSelectedObjectCount2(-1)+1):
-                selected.append(dict(index=i,type=manager.GetSelectedObjectType3(i,-1),mark=manager.GetSelectedObjectMark(i)))
-            return dict(ok=True,data=dict(documentId=document_id,selection=selected))
+                kind=manager.GetSelectedObjectType3(i,-1)
+                row=dict(index=i,type=kind,mark=manager.GetSelectedObjectMark(i))
+                try:
+                    raw=bytes(extension.GetPersistReference3(manager.GetSelectedObject6(i,-1)))
+                    row['persistentReference']=base64.b64encode(raw).decode('ascii')
+                    if kind==1:references.append(raw)
+                except Exception:row['referenceUnavailable']=True
+                selected.append(row)
+            selector=None
+            if references:
+                selector='selection:'+uuid.uuid4().hex
+                self.references[selector]=dict(model=model,stamp=int(model.GetUpdateStamp()),references=references)
+                if len(self.references)>100:self.references.pop(next(iter(self.references)))
+            return dict(ok=True,data=dict(documentId=document_id,selection=selected,edgeSelector=selector,updateStamp=int(model.GetUpdateStamp())))
         if operation == 'inspect_geometry':
             kind = args['kind']
             if kind == 'faces': value=self.session.list_faces()
@@ -326,7 +472,10 @@ class Driver:
             # Exclusive reservation prevents racing an existing output. Native SaveAs writes the reserved file.
             with target.open('xb'): pass
             try:
-                if operation=='save_native': self.documents[document_id].SaveAs3(str(target),0,3)
+                if operation=='save_native':
+                    # The target is already reserved above.
+                    code=self.documents[document_id].SaveAs3(str(target),0,3)
+                    require(code==0,'SAVE_FAILED','Native copy failed with code '+str(code))
                 else: self.session.export(str(target),'step')
                 require(target.is_file() and target.stat().st_size>0,'EXPORT_FAILED','Native output was not written.')
                 if operation=='save_native': self.remember_file(project_id,target)
