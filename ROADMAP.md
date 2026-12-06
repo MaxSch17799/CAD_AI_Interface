@@ -14,3 +14,11 @@ The complete requested scope is preserved in PROJECT_BRIEF.txt. Each phase must 
 | 7 — Extensible platform         | Interfaces established                                                                                                                                                                               | Versioned third-party plugin API; additional CAD/AI providers; local LLM orchestration; signed secure updates                                                                |
 
 Priority is reliable project-bound native modelling and recovery across FreeCAD and SOLIDWORKS, including Connected/Maker compatibility. Broad features must not be labelled complete until their native implementation and acceptance checks pass.
+
+## Current implementation priorities (0.4)
+
+1. **Create/edit/save/reopen and recovery:** implemented for SOLIDWORKS project working parts, persisted hashed snapshots, immutable revisions and separate-copy restore. Native lifecycle/restart/disk-reopen acceptance passed. Next: crash reconciliation/retention, dependency closures and stronger multi-process coordination. FreeCAD snapshot registration remains bridge-session-local.
+2. **Practical existing-part editing:** saved standalone SLDPRT import into an independent working copy, original preservation, native dimension edits and exact captured edge selectors are implemented and tested live. Next: persistent component/face references, external-reference copying and broader close/destroy races. Arbitrary in-place external-file editing remains excluded.
+3. **Broader modelling:** started with revolved profiles and simple circle/polygon lofts. Next: sweeps, mirrors, circular patterns and spherical cuts, each with native acceptance. Assemblies follow the [component/mate/dependency plan](docs/assemblies.md); no assembly capability is advertised yet.
+
+Approval buttons, draft-safe Enter/Shift+Enter, animated observable activity and the provider watchdog correction are included in 0.4.

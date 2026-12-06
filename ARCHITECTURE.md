@@ -1,6 +1,6 @@
 # Architecture
 
-Version 0.3 uses Electron main/preload/React renderer, one typed application controller, a provider manager boundary, one CAD tool broker, replaceable CAD adapters and SQLite persistence. FreeCAD's embedded Python owns native geometry; a Python STA worker owns native SOLIDWORKS modelling, with typed PowerShell/.NET inspection as a runtime fallback. There is no hosted backend.
+Version 0.4 uses Electron main/preload/React renderer, one typed application controller, a provider manager boundary, one CAD tool broker, replaceable CAD adapters and SQLite persistence. FreeCAD's embedded Python owns native geometry; a Python STA worker owns native SOLIDWORKS modelling, with typed PowerShell/.NET inspection as a runtime fallback. There is no hosted backend.
 
 ```text
 React renderer -> narrow isolated preload -> validated Electron IPC
@@ -32,6 +32,7 @@ Each task captures a session/document binding before work starts. UI target chan
 - Sandboxed renderer, `contextIsolation:true`, `nodeIntegration:false`; only typed preload methods. Main IPC checks sender and main frame, schemas and limits. Remote navigation/windows and browser permission requests are denied. Assistant Markdown skips HTML, images and clickable remote links; user text remains plain text.
 - Local bridge requires a 256-bit bearer token, binds 127.0.0.1, rejects browser Origin, limits JSON requests to 1 MiB and exposes an operation allowlist. It is not an OS sandbox. FreeCAD documents/addons are trusted code and native CAD retains user privileges.
 - Ask only rejects writes. Plan first and Advanced use single-use per-operation approvals; Automatic permits only the predefined operations. Arbitrary Python/macros are unavailable. Exports permit a new filename within the configured directory and never overwrite existing files.
+- Provider writes in Plan first/Advanced are captured as persisted proposals. Main derives project/binding, validates canonical arguments, records native GetUpdateStamp for existing SOLIDWORKS models, and pauses the provider. Approve atomically claims that exact plan and grants one matching broker operation; changes revoke the previous plan before another provider turn. The renderer cannot supply an approval token or replace stored commands.
 - Every project defaults to cloud disabled. Enabling cloud permits prompts, selected project context, conversation and CAD tool results to the chosen provider. No attachment upload is implemented. No private model reasoning is stored or displayed.
 - Codex manages its own authentication. The app does not open auth caches or handle subscription tokens. Bridge token storage uses Windows-backed safeStorage; the FreeCAD config needs its own local plaintext token. Do not expose that config or listener.
 - Codex starts in read-only mode; command/file-change approval requests are declined and unknown server requests fail closed. Native agent features outside the CAD broker are not presented as CAD permissions. A separate account/process is required for strong process-level confinement.
@@ -43,6 +44,8 @@ SQLite stores neutral engineering projects/messages/decisions/requirements/opera
 Native FreeCAD snapshots are created before model creation and length changes. Restore opens a separate snapshot copy, preserving the original. Snapshot registrations are currently bridge-session-local; files persist but automatic restart recovery is not implemented. Assemblies/external references are outside the current tool surface.
 
 Cancellation aborts pending approvals and blocks subsequent tools. A started native CAD operation is awaited and its result logged; it cannot safely be force-stopped. Transport failures with uncertain outcomes lock further broker writes until application/bridge restart and inspection. No automatic replay. Rollback is explicit and independent.
+
+The Codex watchdog uses a monotonic clock, ten minutes of recognised inactivity and a separate sixty-minute active-processing budget. Accepted tools are counted before serial queueing, pausing both clocks while CAD/approval waits settle. Terminal/cancelled runs cannot rearm old timers. Native transport deadlines remain separate. Public progress phases and tool events are displayed; private model reasoning is never displayed.
 
 ## Native reference part and independent checks
 
@@ -58,7 +61,13 @@ Private JSONL pipes correlate responses by monotonically increasing IDs. Feature
 
 Document handles retain explicit COM identity and are checked against open documents before each feature. Upstream helpers activate the bound document when required and restore the former active document after the tool. They do not redirect to an unrelated active model. Process identity is rechecked and ambiguous multiple instances are rejected. Handles are session-local, not persistent geometry references; native destruction-event races require more qualification before arbitrary user-file editing.
 
-New part plans require a configured native template and create a native copy checkpoint before any feature. All steps are covered by one immutable approval. Only project-owned parts can receive modifications. Native saved outputs are recorded in a canonical-path ownership manifest under projects/<project-id>; reconnect can recognise those files. Output paths reject traversal, existing destinations and redirected directories. External documents are inspectable. Later modifications remain dirty until native Save or Save native copy is requested. Restore opens a distinct copy. Checkpoint registration is still session-local; files persist.
+New part plans require a configured native template and create a native copy checkpoint before any feature. Only project-owned parts can receive modifications. Independent import captures the selected saved part's current native state with SaveAs copy semantics, rejects external dependencies and verifies the source disk fingerprint is unchanged. Normal export/import APIs never accept arbitrary paths.
+
+ProjectFiles stores stable model/asset UUIDs, relative filenames, kind, SHA-256, bytes and revision metadata in an atomically replaced assets.json. Working files retain identity across saves; immutable revisions/checkpoints are hash-verified on recovery. Native copies include unsaved state, and save results are checked before registration. Reopening derives paths only from project-owned assets. Restoring makes a fresh registered working file, preserving the original. Legacy ownership manifests migrate recognised saved parts. Direct native Save remains available. This is persistent file recovery, not an all-or-nothing native crash journal or a cross-process file lease.
+
+SOLIDWORKS Selection captures GetPersistReference3 bytes and returns an opaque server-side edge selector bound to COM document identity and update stamp. Fillet/chamfer resolves exact edge objects through GetObjectByPersistReference3; changed geometry rejects stale selectors. Tokens are session-local and must be recaptured after edits/restart. Face-reference based editing is not yet a general tool.
+
+The broader feature plan now admits revolved radial polygons about Y and lofts through parallel XY circles or matching polygon sections along Z. The pinned native helper creates editable sketches, offset planes and real features. There are no sweep, guide-curve, end-tangency or assembly tools exposed by this increment.
 
 Actual native body integrity, volume, extreme-point bounds, feature errors and sketch constraints are reported; structural/design intent acceptance and SOLIDWORKS STEP geometric round trips remain open. Failed plans retain partial state and stop; cancellation waits for the current feature and starts no further steps. No forced native interruption or automatic full rollback is promised.
 

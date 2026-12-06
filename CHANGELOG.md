@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 - 2026-12-06
+
+- Stored immutable CAD plans with Approve, Decline and Request changes controls. Approval executes the exact reviewed arguments once; typed approval also resolves a pending concrete plan. Existing-document plans capture a native geometry update stamp and reject changed geometry.
+- Enter sends; Shift+Enter adds a line. Added animated/reduced-motion-aware working status, elapsed time, latest observable activity and retained activity history.
+- Replaced the fixed ten-minute Codex wall timer with an inactivity/active-processing watchdog that excludes accepted CAD/approval waits. Cancellation waits for native outcomes; account usage limits remain distinct.
+- Added project-scoped native asset identities, atomic manifests, immutable hashed revisions/checkpoints, saved working-file reopening and separate-copy recovery across worker/app restarts.
+- Added independent editable import of saved SLDPRT files without external dependencies, explicit working-save/revision controls, native persistent edge capture and stale-selector rejection.
+- Started broader modelling with bounded revolved profiles and simple parallel-section lofts; retained native features, dimensions, validation and native save/reopen acceptance. Added an assembly implementation plan; SLDASM creation is not exposed yet.
+
 ## 0.3.0 - 2026-12-05
 
 - Added restricted native SOLIDWORKS feature plans, new-part creation, project-owned edits, checkpoints/restore, geometry inspection and native/STEP outputs through the broker. Preserved pinned upstream MIT source and notices.

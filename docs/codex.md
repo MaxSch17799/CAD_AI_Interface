@@ -13,3 +13,7 @@ Codex runs with read-only filesystem policy and the application declines command
 Thread IDs and neutral context are stored per project. In-memory provider signature checks allow safe resume during the current app run; after restart the app starts a fresh thread with neutral handover context rather than trusting unknown persisted tool metadata. Full cross-run conversation restoration is future work.
 
 Official reference: [Codex App Server](https://developers.openai.com/codex/app-server/).
+
+In Plan first/Advanced, `propose_cad_plan` stores exact validated commands and displays Approve / Decline / Request changes. The host pauses the provider turn, and approval executes the stored command without asking the model again. Direct write calls in those modes are also captured as proposals; prose-only legacy approval questions have a Prepare reviewable plan fallback.
+
+The former fixed ten-minute wall timer caused the recorded Beetle body request to stop without a recorded body build. Version 0.4 excludes accepted CAD tools and approval waits from its ten-minute inactivity and sixty-minute active-processing budgets. Native SOLIDWORKS plans still have their separate fifteen-minute transport deadline. An account usage-limit error is returned by Codex and cannot be fixed by extending these timers. No timed-out request is replayed automatically.

@@ -2,7 +2,7 @@
 
 A local Windows desktop engineering workspace built with Electron, React and TypeScript. Codex and CAD connect through separate adapters. This is an early development version implementing the first proof-of-concept slice of the [project brief](PROJECT_BRIEF.txt), not the completed universal engineering platform.
 
-Implemented: real Codex streaming and CAD tool calls, local projects with rename/archive/restore, explicit cloud consent, clickable CAD targets, complete feature-plan approvals, cancellation and recovery checkpoints. FreeCAD supports the native mounting-plate workflow. SOLIDWORKS supports new native parts and feature plans with measured model details. Assemblies, drawings and universal modelling remain open.
+Version 0.4 implements real Codex streaming and CAD tools, local projects with rename/archive/restore, explicit cloud consent, selectable CAD targets, reviewable plans with Approve / Decline / Request changes, cancellation and recovery. FreeCAD supports the native mounting-plate workflow. SOLIDWORKS supports native feature plans, independent editable copies, saved working parts and persistent revisions. Assemblies, drawings and universal modelling remain open.
 
 ## Open the installed app
 
@@ -50,11 +50,12 @@ The reference workflow passed against **FreeCAD 26.3 and real Codex**, including
 
 1. Create or select a project. Use its menu to rename or archive it; archived projects can be restored with their history and files.
 2. Click **SOLIDWORKS** or **FreeCAD** on the left. Choose **Create a new part** or the exact open document in the toolbar. The request area repeats the target. An explicit SOLIDWORKS request is blocked while FreeCAD is selected.
-3. Describe the design. With project cloud consent, Codex proposes a concrete feature plan. In **Plan first**, review the whole plan and approve it once. Native CAD displays actual geometry and editable features.
+3. Describe the design. **Enter** sends; **Shift+Enter** adds a line. With project cloud consent, Codex stores a concrete feature plan. In **Plan first**, choose **Approve plan**, **Decline**, or **Request changes**. Approval executes the exact stored arguments once without another model turn. A glowing activity indicator, elapsed time and latest observable action show progress; the activity panel retains history.
 4. Open **Model details** to refresh measured dimensions, volume, feature errors, sketch constraints and performed checks. This reads the selected native document. **Connections** explains availability and setup.
-5. New SOLIDWORKS builds save an editable native part automatically. Subsequent edits remain visible as unsaved changes; **Save native copy to project** preserves a new revision. Export STEP for exchange. **Project files** opens this project's output directory. Cancel stops between features; checkpoint restore opens a separate copy.
+5. New SOLIDWORKS builds save an editable native part automatically. **Save working part and revision** saves later changes and retains an immutable native revision. **Refresh saved parts** / **Open working file** reopens project assets after restart. **Refresh recovery copies** lists persistent snapshots; restore opens a separate working copy. Cancel stops between features.
+6. To edit an existing saved SLDPRT, select it and choose **Make editable project copy**. Edit that independent copy; the source is preserved. Parts with external file dependencies are rejected until dependency copying is implemented. Select native edges in SOLIDWORKS, then **Selection** to capture an exact edge token for a fillet/chamfer. Recapture it after geometry changes.
 
-SOLIDWORKS supports boxes, cylinders, discs, extruded profiles, holes, pockets, fillets, chamfers, shells, dimensions and linear patterns. General edits are restricted to native parts owned by the selected project, including saved parts recognised after reconnection. Other documents can be inspected. [Setup and limits](docs/solidworks.md) describe the separate Python runtime, native checks and live dice acceptance. Cylindrical dice recesses are supported; spherical dimples are not yet a tool.
+SOLIDWORKS supports boxes, cylinders, discs, extruded and revolved profiles, simple parallel-section lofts, holes, pockets, fillets, chamfers, shells, dimensions and linear patterns. Edits are restricted to project-owned parts, including independently imported copies. [Setup and limits](docs/solidworks.md) describe the separate Python runtime and native checks. Cylindrical dice recesses are supported; spherical dimples are not yet a tool. See the [assembly implementation plan](docs/assemblies.md).
 
 ## Verification
 
@@ -62,6 +63,7 @@ SOLIDWORKS supports boxes, cylinders, discs, extruded profiles, holes, pockets, 
 npm.cmd run check
 npm.cmd test
 npm.cmd run test:python
+python -m unittest discover -s bridges/solidworks/tests -v
 npm.cmd run test:desktop
 npm.cmd run diagnose
 ```
@@ -71,3 +73,5 @@ npm.cmd run diagnose
 Project history and settings are stored under the Electron user-data directory (`%APPDATA%/CAD Copilot/workspace`, subject to Electron's resolved application name). Use **Project files** to open the selected project directory. SOLIDWORKS outputs are in projects/<project-id>/exports; the legacy FreeCAD addon uses its separately configured export directory. Authentication stays with Codex. The local bridge token is encrypted using Electron safeStorage/Windows storage, and the installed FreeCAD addon needs a plaintext copy in its private local configuration. Never share that config.
 
 See [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md), [research](docs/research.md), [Codex setup](docs/codex.md), [SOLIDWORKS setup](docs/solidworks.md), and [third-party notices](THIRD_PARTY_NOTICES.md).
+
+The former ten-minute wall-clock Codex cutoff is replaced by a monotonic inactivity/active-processing watchdog. Accepted CAD work and approval waits pause both budgets. Account usage limits remain separate and are reported by Codex. See [0.4 validation](docs/validation-2026-12-06.md).
