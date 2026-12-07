@@ -6,6 +6,7 @@ export type Operation =
   | "get_model_state"
   | "get_selection"
   | "get_viewport"
+  | "pick_face"
   | "inspect_reference"
   | "measure_references"
   | "sketch_face"
@@ -46,6 +47,7 @@ export interface PlaneFrame {
   v: Vec3;
 }
 export interface ViewFace {
+  solidBodyCount?: number;
   id: string;
   bodyId: string;
   label: string;
@@ -71,6 +73,7 @@ export interface ViewBody {
   component?: string;
 }
 export interface CadViewport {
+  configuration?: string;
   detail?: "overview" | "detailed";
   snapshotId: string;
   documentId: string;
@@ -134,6 +137,24 @@ export interface ProjectReference {
   sourceUrl?: string;
   finalUrl?: string;
   archiveSource?: { assetId: string; sha256: string; entryPath: string };
+  markupSource?: ViewportMarkupSource;
+}
+export interface ViewportMarkupSource {
+  binding: CadBinding;
+  snapshotId: string;
+  updateStamp: number;
+  configuration?: string;
+  selection?: Record<string, unknown>;
+  camera: { position: Vec3; target: Vec3; up: Vec3; fov: number };
+  note: string;
+  capturedAt: string;
+}
+export interface ViewportMarkupInput {
+  snapshotId: string;
+  reference?: string;
+  pngDataUrl: string;
+  camera: ViewportMarkupSource["camera"];
+  note: string;
 }
 export interface CadAdapter {
   id: CadProgram;
@@ -191,6 +212,8 @@ export interface AgentTool {
 }
 export interface AgentRequest {
   prompt: string;
+  /** Explicitly attached immutable project images, transient at provider boundary. */
+  images?: { imageUrl: string }[];
   cwd: string;
   model?: string;
   effort?: string;
@@ -238,6 +261,7 @@ export interface Message {
   role: "user" | "assistant" | "system";
   text: string;
   createdAt: string;
+  attachments?: { assetId: string; name: string; sha256: string }[];
 }
 export interface Project {
   nativeDispatches?: Array<{
@@ -437,6 +461,7 @@ export type AppEvent =
   | { type: "progress"; message: string; timestamp: string; taskId?: string }
   | { type: "error"; message: string };
 export interface DesktopApi {
+  saveViewportMarkup(input: ViewportMarkupInput): Promise<ProjectReference>;
   openWindowsVoiceTyping(): Promise<void>;
   acknowledgeRecovery(mode?: "inspected" | "abandon-new"): Promise<void>;
   importWorkbook(): Promise<ToolResult>;
@@ -459,7 +484,7 @@ export interface DesktopApi {
   archiveProject(id: string, archived: boolean): Promise<AppSnapshot>;
   bind(binding: CadBinding): Promise<AppSnapshot>;
   settings(settings: Partial<AppSettings>): Promise<AppSnapshot>;
-  send(prompt: string): Promise<void>;
+  send(prompt: string, attachments?: string[]): Promise<void>;
   cancel(): Promise<void>;
   runTool(
     operation: Operation,

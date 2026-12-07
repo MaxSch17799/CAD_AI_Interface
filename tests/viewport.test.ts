@@ -159,14 +159,20 @@ describe("native view data boundary", () => {
       running: true,
       connected: true,
       ready: true,
-      capabilities: ["get_viewport"],
+      capabilities: ["get_viewport", "pick_face"],
       documents: [{ id: "part", name: "test" }],
       detail: "mock",
     };
     const adapter: CadAdapter = {
       id: "solidworks",
       probe: async () => [session],
-      execute: async () => ({ ok: true, data: scene }),
+      execute: async (request) => ({
+        ok: true,
+        data:
+          request.operation === "pick_face"
+            ? { snapshotId: scene.snapshotId, face: scene.faces[0] }
+            : scene,
+      }),
     };
     const broker = new ToolBroker({
       adapters: [adapter],
@@ -185,6 +191,22 @@ describe("native view data boundary", () => {
     expect((result.data as any).faces).toHaveLength(1);
     expect(logs[0]!.result.data).not.toHaveProperty("faces");
     expect(discoverTools(["get_viewport"])).toEqual([]);
+    await broker.execute(
+      "pick_face",
+      {
+        snapshotId: "mesh:" + "a".repeat(32),
+        origin: [0, 0, 50],
+        direction: [0, 0, -1],
+      },
+      { sessionId: session.id, documentId: "part" },
+      "pick",
+      "ask",
+      new AbortController().signal,
+    );
+    expect((logs[1]!.result.data as any).face).toEqual({
+      id: scene.faces[0]!.id,
+    });
+    expect(JSON.stringify(logs[1])).not.toContain("positions");
   });
   it("requires an exact opaque face token and bounded circle/rectangle parameters", () => {
     const args = {

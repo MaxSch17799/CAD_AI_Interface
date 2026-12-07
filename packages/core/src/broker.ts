@@ -182,7 +182,19 @@ export class ToolBroker {
                   ),
                 ),
               }
-            : result,
+            : operation === "pick_face" && result.ok
+              ? {
+                  ok: true,
+                  data: {
+                    ...(result.data as object),
+                    face: (result.data as { face?: { id: string } })?.face
+                      ? {
+                          id: (result.data as { face: { id: string } }).face.id,
+                        }
+                      : null,
+                  },
+                }
+              : result,
       });
       return result;
     } catch (error) {

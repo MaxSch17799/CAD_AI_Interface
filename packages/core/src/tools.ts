@@ -42,6 +42,25 @@ export const plateSchema = z
       });
   });
 export const operationSchemas = {
+  pick_face: z
+    .object({
+      snapshotId: z.string().regex(/^mesh:[a-f0-9]{32}$/),
+      origin: z.tuple([
+        z.number().finite().min(-1e7).max(1e7),
+        z.number().finite().min(-1e7).max(1e7),
+        z.number().finite().min(-1e7).max(1e7),
+      ]),
+      direction: z.tuple([
+        z.number().finite().min(-1).max(1),
+        z.number().finite().min(-1).max(1),
+        z.number().finite().min(-1).max(1),
+      ]),
+    })
+    .strict()
+    .refine(
+      (a) => Math.abs(Math.hypot(...a.direction) - 1) < 0.001,
+      "Ray direction must be a unit vector.",
+    ),
   get_viewport: z
     .object({ detail: z.enum(["auto", "overview", "detailed"]).optional() })
     .strict(),
@@ -157,6 +176,8 @@ export const writeOperations = new Set<Operation>([
   "create_checkpoint",
 ]);
 const descriptions: Record<Operation, string> = {
+  pick_face:
+    "Resolve a viewer camera ray against the current native part without changing CAD selection. Requires the exact current viewport snapshot. Returns a persisted native face and only its highlight mesh. Viewer use only; no fabricated rays from image pixels.",
   get_viewport:
     "Read a bounded local display mesh mapped to native faces/edges. Display tessellation is not manufacturing geometry.",
   inspect_reference:
@@ -208,7 +229,7 @@ const descriptions: Record<Operation, string> = {
 };
 export function discoverTools(operations: Operation[]): AgentTool[] {
   return operations
-    .filter((name) => name !== "get_viewport")
+    .filter((name) => !["get_viewport", "pick_face"].includes(name))
     .map((name) => ({
       name,
       description: descriptions[name],

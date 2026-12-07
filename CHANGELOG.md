@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0 - 2026-12-07
+
+- Added read-only native ray picking to lightweight SOLIDWORKS part previews. Exact persisted face references and face-only highlights no longer require a full per-face/edge load. Native snapshot/configuration/revision checks, ambiguity rejection and stable repeated picks protect targeting; native selection is unchanged.
+- Added a right-click geometry menu, explicit reference attachment, normal-to-face and zoom-to-face actions, and access to the existing reviewed planar circle/rectangle feature editor. Navigation invalidates pending picks. Failed detailed loads retain a usable preview.
+- Added frozen viewport markup with bounded freehand strokes, arrows, rectangles, literal text labels, undo/clear and written instructions. Validated PNGs retain immutable project/source/face/camera provenance. Previewable draft/history attachments send actual image inputs only on explicit consented Send; stale or foreign views are rejected with the draft retained.
+- Fixed modal stacking over viewport banners and added small-window/zoom checks for annotation controls. Existing chat/composer, CAD approval and native geometry guards remain in force.
+
 ## 0.9.1 - 2026-12-07
 
 - Fixed a reproduced missing-composer bug: tall workflow/review cards lived outside the scrolling message area, could push the prompt below the viewport, and left no usable page scroll. Messages, model content, activity and review cards now share a constrained scroll pane with a separate nonshrinking composer.

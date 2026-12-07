@@ -1,5 +1,7 @@
 # SOLIDWORKS setup and workflow
 
+Version 0.10 lets you click or right-click native part faces directly in a lightweight preview. The connection queries native ray intersections and obtains an exact revision/configuration-bound face reference, rather than treating a triangle or whole-part mesh as a face. Right-click offers reference attachment, visual drawing instructions, normal/face zoom and the existing reviewed planar sketch feature tool. See [model interaction](model-interaction.md). Edge picking and per-body visibility still need detailed geometry; assembly viewing remains read-only. Screen markup is not a native sketch picture or arbitrary constrained CAD profile.
+
 The 0.9.1 interface keeps the prompt visible during long staged native work. Scroll the conversation/workflow pane to reach stage checks and Continue controls. **Dictate** uses Windows voice typing to edit the next prompt while a native task runs; it never sends that draft automatically or authorizes CAD changes. Native engine requirements and capabilities are unchanged.
 
 Version 0.9 adds reviewed native part stages with body-count/volume/optional size checks and a native revision save before each verified milestone. Default pauses offer **Continue with stage N** without another AI turn. Failed/interrupted stages cannot replay; inspect and propose remaining work again. Native writes check the expected configuration and update stamp inside the helper lease, and model-state reads reject mixed revisions. A three-stage synthetic plate passed through live Codex/controller/broker/native execution; user documents were preserved. See [staged workflow use](workbench.md#staged-native-part-workflows). Assemblies remain read-only and native reference pictures are not implemented.
@@ -24,7 +26,7 @@ This creates `%LOCALAPPDATA%/CAD Copilot/runtimes/solidworks` and installs pinne
 
 ## Use
 
-Full previews now show native body/face/edge progress and check a ninety-second read budget between COM calls. If that budget is reached, the helper stays connected and **Dimensions** still works. Large-model progressive viewing remains planned; a blocked individual COM call still relies on the outer transport deadline.
+Full previews show native body/face/edge progress and check a ninety-second read budget between COM calls. If that budget is reached, the helper stays connected and **Dimensions** still works. Version 0.10 adds on-demand native face resolution for lightweight part previews; a blocked individual COM call still relies on the outer transport deadline. A failed detailed load retains the lightweight preview.
 
 Version 0.7.1 labels direct inspection as **Inspecting CAD / AI idle**. Geometry tools return bounded pages (default ten rows); the native dimension editor offers **Load more dimensions**. Continuations require the original native update stamp/configuration and reuse an unchanged document's dimension inventory. Face/edge lists still refer to the first solid body, now explicitly named in their result; general multi-body editing remains open. Geometry inspection/validation has a three-minute native deadline. If the helper disconnects, use **Check connections**, then explicitly reselect the intended target; no write is retried automatically. See [0.7.1 validation](validation-0.7.1-2026-12-06.md).
 

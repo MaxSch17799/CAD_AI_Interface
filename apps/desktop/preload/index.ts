@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopApi, AppEvent } from "../../../packages/shared-types/src";
 const api: DesktopApi = {
+  saveViewportMarkup: (input) => ipcRenderer.invoke("viewport:markup", input),
   openWindowsVoiceTyping: () => ipcRenderer.invoke("input:voice-typing"),
   acknowledgeRecovery: (mode) =>
     ipcRenderer.invoke("cad:acknowledge-recovery", mode),
@@ -28,7 +29,7 @@ const api: DesktopApi = {
     ipcRenderer.invoke("project:archive", id, archived),
   bind: (b) => ipcRenderer.invoke("cad:bind", b),
   settings: (s) => ipcRenderer.invoke("app:settings", s),
-  send: (p) => ipcRenderer.invoke("agent:send", p),
+  send: (p, attachments) => ipcRenderer.invoke("agent:send", p, attachments),
   cancel: () => ipcRenderer.invoke("agent:cancel"),
   runTool: (op, args) => ipcRenderer.invoke("cad:tool", op, args),
   approve: (id, allow, feedback) =>

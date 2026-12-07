@@ -51,6 +51,10 @@ import { QuestionCard } from "./QuestionCard";
 import { WorkflowCard } from "./WorkflowCard";
 import { promptBlocker } from "../../../../packages/core/src/prompt-readiness";
 import { useProjectDraft } from "./useProjectDraft";
+import {
+  useModelAttachments,
+  ModelAttachmentPreview,
+} from "./ModelAttachments";
 declare global {
   interface Window {
     cadCopilot: DesktopApi;
@@ -264,6 +268,13 @@ function ReviewCard({
 function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot>();
   const [prompt, setPrompt] = useProjectDraft(snapshot?.activeProjectId ?? "");
+  const [attachments, setAttachments] = useModelAttachments(
+    snapshot?.activeProjectId ?? "",
+  );
+  const [attachmentPreview, setAttachmentPreview] = useState<{
+    projectId: string;
+    assetId: string;
+  }>();
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
   const [left, setLeft] = useState(true);
@@ -507,11 +518,22 @@ function App() {
     if (blocker) return;
     followTail.current = true;
     const text = prompt;
+    const views = attachments;
     setPrompt("");
+    setAttachments([]);
     try {
-      await api.send(text);
+      await api.send(
+        text,
+        views.map((v) => v.id),
+      );
     } catch (error) {
       setPrompt((current) => current || text);
+      setAttachments((current) =>
+        [
+          ...current,
+          ...views.filter((v) => !current.some((c) => c.id === v.id)),
+        ].slice(0, 4),
+      );
       setError(error instanceof Error ? error.message : String(error));
     }
   };
@@ -919,6 +941,30 @@ function App() {
                       nativeDocument?.kind !== "assembly",
                     )}
                     assembly={nativeDocument?.kind === "assembly"}
+                    canPickNative={Boolean(
+                      cad?.capabilities.includes("pick_face"),
+                    )}
+                    saveMarkup={(input) => api.saveViewportMarkup(input)}
+                    attached={(asset) => {
+                      if (attachments.length >= 4)
+                        throw new Error(
+                          "Four model views are already attached. Remove one before attaching another.",
+                        );
+                      setAttachments((items) => [
+                        ...items,
+                        { id: asset.id, name: asset.name },
+                      ]);
+                      setPrompt(
+                        (current) =>
+                          current ||
+                          asset.markupSource?.note ||
+                          "Use the attached model view as a reference.",
+                      );
+                      setModelFocus(false);
+                      requestAnimationFrame(() =>
+                        promptInput.current?.focus({ preventScroll: true }),
+                      );
+                    }}
                     unavailableReason={
                       hasDocument && !cad?.capabilities.includes("get_viewport")
                         ? "Embedded 3D viewing is currently available through the SOLIDWORKS modelling connection. The selected connection's inspection tools remain available in Model details."
@@ -942,7 +988,13 @@ function App() {
                     }
                     run={async (op, args = {}) => {
                       const r = await api.runTool(op, args);
-                      if (op !== "get_viewport" && op !== "inspect_reference")
+                      if (
+                        ![
+                          "get_viewport",
+                          "inspect_reference",
+                          "pick_face",
+                        ].includes(op)
+                      )
                         setResult(r);
                       return r;
                     }}
@@ -1041,6 +1093,23 @@ function App() {
                           </span>
                         </div>
                         <div className="prose">
+                          {!!m.attachments?.length && (
+                            <div className="model-attachments">
+                              {m.attachments.map((a) => (
+                                <button
+                                  key={a.assetId}
+                                  onClick={() =>
+                                    setAttachmentPreview({
+                                      projectId: project.id,
+                                      assetId: a.assetId,
+                                    })
+                                  }
+                                >
+                                  {a.name}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                           {m.text ? (
                             <Markdown
                               skipHtml
@@ -1302,6 +1371,37 @@ function App() {
                 </label>
               </div>
               <div className="composer">
+                {!!attachments.length && (
+                  <div
+                    className="model-attachments"
+                    aria-label="Attached model views"
+                  >
+                    {attachments.map((a) => (
+                      <div className="model-attachment" key={a.id}>
+                        <button
+                          onClick={() =>
+                            setAttachmentPreview({
+                              projectId: project.id,
+                              assetId: a.id,
+                            })
+                          }
+                        >
+                          {a.name}
+                        </button>
+                        <button
+                          aria-label={`Remove ${a.name}`}
+                          onClick={() =>
+                            setAttachments((items) =>
+                              items.filter((i) => i.id !== a.id),
+                            )
+                          }
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <textarea
                   ref={promptInput}
                   disabled={Boolean(project.archivedAt)}
@@ -2125,8 +2225,9 @@ function App() {
             </fieldset>
             <p className="muted small">
               SOLIDWORKS supports native part modelling, embedded 3D viewing and
-              planar face sketches. Assembly viewing is read-only. Voice and
-              drawing attachments are planned.
+              planar face sketches. Right-click a face to reference it or draw
+              instructions. Dictate uses Windows voice typing. Assembly viewing
+              is read-only.
             </p>
             <Dialog.Close asChild>
               <button className="primary wide">Done</button>
@@ -2134,6 +2235,15 @@ function App() {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+      {attachmentPreview?.projectId === project.id && (
+        <ModelAttachmentPreview
+          key={attachmentPreview.assetId}
+          api={api}
+          projectId={project.id}
+          assetId={attachmentPreview.assetId}
+          close={() => setAttachmentPreview(undefined)}
+        />
+      )}
     </div>
   );
 }

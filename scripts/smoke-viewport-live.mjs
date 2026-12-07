@@ -1,14 +1,31 @@
 // Real desktop/WebGL/broker/native SOLIDWORKS. Creates only a synthetic project part.
 import { _electron as electron, expect } from "@playwright/test";
 import electronPath from "electron";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 const env = {
   ...process.env,
-  CAD_COPILOT_DATA_DIR: mkdtempSync(join(tmpdir(), "cad-viewport-live-")),
+  CAD_COPILOT_DATA_DIR: resolve(
+    "artifacts",
+    `staged-ui-viewport-${randomUUID()}`,
+  ),
 };
+mkdirSync(env.CAD_COPILOT_DATA_DIR, { recursive: true });
+const preservation = resolve("artifacts/viewport-ui-preservation.json");
+const guard = (mode) =>
+  execFileSync(
+    join(
+      process.env.LOCALAPPDATA,
+      "CAD Copilot/runtimes/solidworks/Scripts/python.exe",
+    ),
+    ["scripts/stage-native-guard.py", mode, preservation],
+    { encoding: "utf8", windowsHide: true },
+  );
+guard("capture");
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch({
   executablePath: process.env.CAD_COPILOT_PACKAGED_EXE || electronPath,
@@ -25,14 +42,18 @@ try {
     .click();
   const build = page.evaluate(() =>
     window.cadCopilot.runTool("build_part", {
-      name: "In-app view fixture",
+      name: "Staged_Qualification",
       steps: [
         { action: "box", name: "Body", width: 20, height: 20, depth: 10 },
       ],
     }),
   );
   await page.getByRole("button", { name: "Approve plan", exact: true }).click();
-  assert.equal((await build).ok, true);
+  const built = await build;
+  assert.equal(built.ok, true);
+  const preservationState = JSON.parse(readFileSync(preservation, "utf8"));
+  preservationState.fixturePaths = [built.data.path];
+  writeFileSync(preservation, JSON.stringify(preservationState, null, 2));
   await page
     .locator('.cad-canvas-host[data-triangles="12"]')
     .waitFor({ timeout: 180000 });
@@ -262,5 +283,22 @@ try {
   }
   throw error;
 } finally {
+  const page = await app.firstWindow();
+  const s = await page
+    .evaluate(() => window.cadCopilot.snapshot())
+    .catch(() => undefined);
+  if (
+    s &&
+    !s.busy &&
+    s.projects.find((p) => p.id === s.activeProjectId)?.binding?.documentId !==
+      "__new__"
+  ) {
+    await page.evaluate(async () => {
+      await window.cadCopilot.settings({ mode: "automatic" });
+      const r = await window.cadCopilot.runTool("save_project_part", {});
+      if (!r.ok) throw Error(r.error?.message);
+    });
+  }
   await app.close();
+  console.log(guard("cleanup").trim());
 }

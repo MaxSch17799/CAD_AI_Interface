@@ -25,6 +25,7 @@ import { fetchPublic, publicUrl } from "./reference-network";
 import { inspectArchive, extractArchive } from "./project-archive";
 import { guardedDirectory, atomicJson, readRegular } from "./project-workspace";
 import { gatedCadUrl } from "./download-agreement";
+import { markupSourceSchema } from "./viewport-markup";
 
 const id = z.string().uuid();
 const point = z.tuple([
@@ -156,6 +157,7 @@ const assetSchema = z
       })
       .strict()
       .optional(),
+    markupSource: markupSourceSchema.optional(),
   })
   .strict();
 const hash = (bytes: Buffer) =>
@@ -225,6 +227,7 @@ export class ReferenceLibrary {
     sourceUrl?: string,
     finalUrl?: string,
     archiveSource?: ProjectReference["archiveSource"],
+    markupSource?: ProjectReference["markupSource"],
   ) {
     if (!bytes.length || bytes.length > 32 * 1024 * 1024)
       throw new Error("Reference size must be between 1 byte and 32 MiB.");
@@ -241,6 +244,7 @@ export class ReferenceLibrary {
     const duplicate = assets.find(
       (a) =>
         a.sha256 === sha256 &&
+        JSON.stringify(a.markupSource) === JSON.stringify(markupSource) &&
         (!archiveSource ||
           (a.archiveSource?.assetId === archiveSource.assetId &&
             a.archiveSource.entryPath === archiveSource.entryPath)),
@@ -260,6 +264,9 @@ export class ReferenceLibrary {
       ...(sourceUrl ? { sourceUrl: publicUrl(sourceUrl).href } : {}),
       ...(finalUrl ? { finalUrl: publicUrl(finalUrl).href } : {}),
       ...(archiveSource ? { archiveSource } : {}),
+      ...(markupSource
+        ? { markupSource: markupSourceSchema.parse(markupSource) }
+        : {}),
     };
     writeFileSync(join(this.root, asset.filename), bytes, { flag: "wx" });
     assets.push(asset);

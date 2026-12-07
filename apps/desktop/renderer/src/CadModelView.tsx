@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ModelMarkupEditor } from "./ModelMarkupEditor";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
@@ -19,6 +21,8 @@ import type {
   FaceProfile,
   Operation,
   ToolResult,
+  ViewportMarkupInput,
+  ProjectReference,
 } from "../../../../packages/shared-types/src";
 import { validateViewport } from "../../../../packages/core/src/viewport";
 
@@ -35,6 +39,9 @@ type Props = {
   refreshKey: string;
   run: (op: Operation, args?: Record<string, unknown>) => Promise<ToolResult>;
   clearSelection: () => Promise<void>;
+  canPickNative?: boolean;
+  saveMarkup: (input: ViewportMarkupInput) => Promise<ProjectReference>;
+  attached: (reference: ProjectReference) => void;
 };
 type Runtime = {
   renderer: THREE.WebGLRenderer;
@@ -62,6 +69,9 @@ export function CadModelView({
   refreshKey,
   run,
   clearSelection,
+  canPickNative = false,
+  saveMarkup,
+  attached,
 }: Props) {
   const host = useRef<HTMLDivElement>(null),
     runtime = useRef<Runtime | null>(null),
@@ -99,6 +109,13 @@ export function CadModelView({
     snapshotId?: string;
   }>();
   const [dimensionsLoading, setDimensionsLoading] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number; pick?: Pick }>(),
+    [capture, setCapture] = useState<ViewportMarkupInput>(),
+    [attaching, setAttaching] = useState(false),
+    [hovered, setHovered] = useState<string>();
+  const menuRef = useRef<HTMLDivElement>(null),
+    pickRead = useRef(false),
+    pickIntent = useRef(0);
   const dimensionRead = useRef(false);
   const dimensionGeneration = useRef(0);
   const interaction = useRef({
@@ -107,8 +124,18 @@ export function CadModelView({
     sketching,
     profile,
     hidden,
+    mesh,
+    canPickNative,
   });
-  interaction.current = { selected, selectMode, sketching, profile, hidden };
+  interaction.current = {
+    selected,
+    selectMode,
+    sketching,
+    profile,
+    hidden,
+    mesh,
+    canPickNative,
+  };
   const generation = useRef(0);
   const reading = useRef(false);
   const [measuring, setMeasuring] = useState(false);
@@ -146,7 +173,8 @@ export function CadModelView({
     } catch (e) {
       if (token === generation.current) {
         setError(String(e instanceof Error ? e.message : e));
-        setMesh(undefined);
+        // A failed detailed load must leave the usable lightweight preview on screen.
+        if (detail !== "detailed") setMesh(undefined);
         setSelected(undefined);
         setSketching(false);
         setMeasurementPicks([]);
@@ -161,6 +189,8 @@ export function CadModelView({
     generation.current++;
     setMesh(undefined);
     setSelected(undefined);
+    setMenu(undefined);
+    setCapture(undefined);
     setSketching(false);
     setDimensions([]);
     setDimensionPage(undefined);
@@ -199,8 +229,10 @@ export function CadModelView({
       void refresh();
     }
   }, [target, refreshKey, busy, enabled]);
-  async function pick(value: Pick | undefined) {
-    if (latest.current.busy) return;
+  async function pick(value: Pick | undefined, internal = false) {
+    if (latest.current.busy && !internal) return false;
+    const token = generation.current;
+    const intent = pickIntent.current;
     setError("");
     setSelecting(true);
     setSelected(value);
@@ -210,16 +242,22 @@ export function CadModelView({
       setMeasurement(undefined);
       await clearSelection();
       setSelecting(false);
-      return;
+      return true;
     }
     if (value.item.id.startsWith("view:")) {
       setSelecting(false);
-      return;
+      return true;
     }
     try {
       const r = await latest.current.run("inspect_reference", {
         reference: value.item.id,
       });
+      if (token !== generation.current) return false;
+      if (intent !== pickIntent.current) {
+        setSelected(undefined);
+        await clearSelection();
+        return false;
+      }
       if (!r.ok) {
         setSelected(undefined);
         throw new Error(
@@ -249,6 +287,8 @@ export function CadModelView({
             first: pair[0]!.id,
             second: pair[1]!.id,
           });
+          if (token !== generation.current || intent !== pickIntent.current)
+            return false;
           if (!result.ok)
             throw new Error(
               result.error?.message ?? "Native plane measurement failed.",
@@ -256,12 +296,95 @@ export function CadModelView({
           setMeasurement(result.data as NonNullable<typeof measurement>);
         }
       }
+      return true;
     } catch (e) {
+      if (token !== generation.current || intent !== pickIntent.current)
+        return false;
+      setSelected(undefined);
       setError(String(e instanceof Error ? e.message : e));
+      return false;
     } finally {
-      setSelecting(false);
+      if (token === generation.current) setSelecting(false);
     }
   }
+  async function pickViewport(
+    value: Pick | undefined,
+    origin: number[],
+    direction: number[],
+    at?: { x: number; y: number },
+  ) {
+    if (latest.current.busy || pickRead.current || loading) return;
+    pickRead.current = true;
+    const token = generation.current;
+    const intent = pickIntent.current;
+    setMenu(undefined);
+    try {
+      if (mesh?.detail === "overview" && value) {
+        if (selectMode !== "face" || !canPickNative)
+          throw new Error(
+            "Load detailed geometry for edge picking. Exact native faces can be picked directly in Faces mode.",
+          );
+        setSelected(undefined);
+        setSelecting(true);
+        setError("");
+        const result = await latest.current.run("pick_face", {
+          snapshotId: mesh.snapshotId,
+          origin,
+          direction,
+        });
+        if (token !== generation.current || intent !== pickIntent.current)
+          return;
+        if (!result.ok)
+          throw new Error(
+            result.error?.message ?? "Native face picking failed.",
+          );
+        const data = result.data as {
+          snapshotId: string;
+          face: ViewFace | null;
+        };
+        if (data.snapshotId !== mesh.snapshotId)
+          throw new Error(
+            "The returned pick belongs to another preview. Refresh and pick again.",
+          );
+        if (data.face) {
+          const scene = validateViewport({
+            ...mesh,
+            faces: [data.face],
+            edges: [],
+            bodies: [
+              {
+                id: data.face.bodyId,
+                label: "Picked body",
+                faceIds: [data.face.id],
+                edgeIds: [],
+              },
+            ],
+            triangleCount: data.face.positions.length / 9,
+          });
+          value = { kind: "face", item: scene.faces[0]! };
+        } else value = undefined;
+      }
+      const verified = await pick(value, true);
+      if (
+        token === generation.current &&
+        intent === pickIntent.current &&
+        at &&
+        verified
+      )
+        setMenu({ ...at, pick: value });
+    } catch (e) {
+      if (token === generation.current) {
+        setSelected(undefined);
+        setError(e instanceof Error ? e.message : String(e));
+        await clearSelection();
+      }
+    } finally {
+      pickRead.current = false;
+      if (token === generation.current) setSelecting(false);
+    }
+  }
+  const viewportPickCallback = useRef(pickViewport);
+  viewportPickCallback.current = pickViewport;
   const pickCallback = useRef(pick);
   pickCallback.current = pick;
   useEffect(() => {
@@ -306,7 +429,9 @@ export function CadModelView({
     let box = new THREE.Box3(),
       center = new THREE.Vector3(),
       radius = 10;
+    let alive = true;
     const render = () => {
+      if (!alive) return;
       light.position.copy(camera.position);
       renderer.render(scene, camera);
     };
@@ -329,7 +454,7 @@ export function CadModelView({
       camera.near = Math.max(radius / 10000, 0.00001);
       camera.far = radius * 1000;
       camera.updateProjectionMatrix();
-      controls.minDistance = radius * 0.02;
+      controls.minDistance = Math.max(radius / 10000, 0.00001);
       controls.maxDistance = radius * 100;
       axes.scale.setScalar(radius * 0.35);
       axes.position.copy(box.min).addScalar(-radius * 0.15);
@@ -401,6 +526,8 @@ export function CadModelView({
       return [n(local.dot(v3(f.u))), n(local.dot(v3(f.v)))];
     }
     const onDown = (event: PointerEvent) => {
+      pickIntent.current++;
+      setMenu(undefined);
       down = [event.clientX, event.clientY];
       if (
         interaction.current.sketching &&
@@ -440,7 +567,7 @@ export function CadModelView({
       if (
         !down ||
         Math.hypot(event.clientX - down[0], event.clientY - down[1]) > 5 ||
-        event.button !== 0 ||
+        ![0, 2].includes(event.button) ||
         latest.current.busy ||
         interaction.current.sketching
       )
@@ -470,22 +597,75 @@ export function CadModelView({
           hit.distance <=
             surface.distance + (raycaster.params.Line!.threshold ?? 0) * 2,
       );
-      void pickCallback.current(
+      void viewportPickCallback.current(
         hit
           ? ({ kind: mode, item: hit.object.userData.item } as Pick)
           : undefined,
+        raycaster.ray.origin.toArray(),
+        raycaster.ray.direction.toArray(),
+        event.button === 2 ? { x: event.clientX, y: event.clientY } : undefined,
       );
+      down = undefined;
+    };
+    const hover = (event: PointerEvent) => {
+      updateDraw(event);
+      if (event.buttons || interaction.current.sketching) return;
+      ray(event);
+      const hit = raycaster
+        .intersectObjects(root.children, true)
+        .find(
+          (h) =>
+            h.object.visible &&
+            h.object.userData.kind === interaction.current.selectMode &&
+            !h.object.userData.item?.id.startsWith("view:"),
+        );
+      setHovered(hit?.object.userData.item?.id);
+    };
+    const contextMenu = (event: Event) => event.preventDefault();
+    const cancelPointer = () => {
+      pickIntent.current++;
+      down = undefined;
+      start = undefined;
+      setHovered(undefined);
+    };
+    const leavePointer = () => setHovered(undefined);
+    const invalidatePick = () => {
+      pickIntent.current++;
+      setMenu(undefined);
     };
     renderer.domElement.addEventListener("pointerdown", onDown);
-    renderer.domElement.addEventListener("pointermove", updateDraw);
+    renderer.domElement.addEventListener("pointermove", hover);
     renderer.domElement.addEventListener("pointerup", onUp);
+    renderer.domElement.addEventListener("contextmenu", contextMenu);
+    renderer.domElement.addEventListener("pointercancel", cancelPointer);
+    renderer.domElement.addEventListener("pointerleave", leavePointer);
+    renderer.domElement.addEventListener("wheel", invalidatePick, {
+      passive: true,
+    });
+    controls.addEventListener("change", invalidatePick);
+    window.addEventListener("resize", invalidatePick);
     const keydown = (event: KeyboardEvent) => {
-      if (latest.current.busy) return;
       if (event.key === "Escape") {
+        invalidatePick();
+        setSelected(undefined);
+        setSketching(false);
         event.preventDefault();
-        void pickCallback.current(undefined);
+        void clearSelection();
       }
+      if (latest.current.busy) return;
       if (event.key.toLowerCase() === "f") fit();
+      if (
+        (event.shiftKey && event.key === "F10") ||
+        event.key === "ContextMenu"
+      ) {
+        event.preventDefault();
+        const r = renderer.domElement.getBoundingClientRect();
+        setMenu({
+          x: r.left + r.width / 2,
+          y: r.top + r.height / 2,
+          pick: interaction.current.selected,
+        });
+      }
     };
     renderer.domElement.addEventListener("keydown", keydown);
     const contextLost = (event: Event) => {
@@ -497,11 +677,18 @@ export function CadModelView({
     renderer.domElement.addEventListener("webglcontextlost", contextLost);
     render();
     return () => {
+      alive = false;
       resize.disconnect();
       controls.dispose();
       renderer.domElement.removeEventListener("pointerdown", onDown);
-      renderer.domElement.removeEventListener("pointermove", updateDraw);
+      renderer.domElement.removeEventListener("pointermove", hover);
       renderer.domElement.removeEventListener("pointerup", onUp);
+      renderer.domElement.removeEventListener("contextmenu", contextMenu);
+      renderer.domElement.removeEventListener("pointercancel", cancelPointer);
+      renderer.domElement.removeEventListener("pointerleave", leavePointer);
+      renderer.domElement.removeEventListener("wheel", invalidatePick);
+      controls.removeEventListener("change", invalidatePick);
+      window.removeEventListener("resize", invalidatePick);
       renderer.domElement.removeEventListener("keydown", keydown);
       renderer.domElement.removeEventListener("webglcontextlost", contextLost);
       scene.traverse((o) => {
@@ -570,30 +757,72 @@ export function CadModelView({
   }, [mesh?.snapshotId]);
   useEffect(() => {
     const rt = runtime.current;
+    if (
+      !rt ||
+      mesh?.detail !== "overview" ||
+      selected?.kind !== "face" ||
+      selected.item.id.startsWith("view:")
+    )
+      return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute(
+      "position",
+      new THREE.Float32BufferAttribute(selected.item.positions, 3),
+    );
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0x439c87,
+      emissive: 0x0d493b,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const overlay = new THREE.Mesh(geo, mat);
+    overlay.userData = { kind: "face", item: selected.item };
+    rt.root.add(overlay);
+    rt.render();
+    return () => {
+      rt.root.remove(overlay);
+      geo.dispose();
+      mat.dispose();
+      rt.render();
+    };
+  }, [selected, mesh?.snapshotId]);
+  useEffect(() => {
+    const rt = runtime.current;
     if (!rt) return;
     for (const object of rt.root.children) {
       const item = object as THREE.Mesh,
         chosen = item.userData.item?.id === selected?.item.id;
       const firstMeasured =
         measuring && measurementPicks[0]?.id === item.userData.item?.id;
-      item.visible = !hidden.includes(item.userData.item?.bodyId);
+      item.visible =
+        !hidden.includes(item.userData.item?.bodyId) &&
+        !(mesh?.detail === "overview" && hidden.includes("body:overview"));
       const mat = item.material as THREE.MeshStandardMaterial;
       mat.color?.setHex(
         chosen
           ? 0x439c87
-          : firstMeasured
-            ? 0xd7ac61
-            : item.userData.kind === "face"
-              ? 0x9caec0
-              : 0x243546,
+          : item.userData.item?.id === hovered
+            ? 0xb9dcec
+            : firstMeasured
+              ? 0xd7ac61
+              : item.userData.kind === "face"
+                ? 0x9caec0
+                : 0x243546,
       );
       if (item.userData.kind === "face")
         mat.emissive?.setHex(chosen ? 0x0d493b : 0);
     }
     rt.controls.enableRotate = !sketching;
-    rt.renderer.domElement.style.cursor = sketching ? "crosshair" : "grab";
+    rt.renderer.domElement.style.cursor = sketching
+      ? "crosshair"
+      : hovered
+        ? "pointer"
+        : "grab";
     rt.render();
-  }, [selected, hidden, sketching, mesh, measuring, measurementPicks]);
+  }, [selected, hidden, sketching, mesh, measuring, measurementPicks, hovered]);
   useEffect(() => {
     const rt = runtime.current,
       picked = selected;
@@ -721,6 +950,90 @@ export function CadModelView({
   }
   const activeDimension = dimensions.find((d) => d.name === dimension),
     face = selected?.kind === "face" ? selected.item : undefined;
+  const bodyCount = face?.solidBodyCount ?? mesh?.bodies.length ?? 0;
+  function beginSketch() {
+    setMenu(undefined);
+    setMeasuring(false);
+    setProfile({ kind: "circle", center: [0, 0], diameter: 4 });
+    setFeatureName("FaceFeature" + Date.now().toString().slice(-5));
+    setSketching(true);
+  }
+  function capturedView(value?: Pick): ViewportMarkupInput {
+    const rt = runtime.current;
+    if (!rt || !mesh)
+      throw new Error("Refresh the native view before capturing it.");
+    if (rt.renderer.getContext().isContextLost())
+      throw new Error(
+        "The 3D graphics context is unavailable. Reopen the view before capturing it.",
+      );
+    rt.render();
+    const canvas = document.createElement("canvas"),
+      source = rt.renderer.domElement;
+    const scale = Math.min(1, 2000 / Math.max(source.width, source.height));
+    canvas.width = Math.max(1, Math.round(source.width * scale));
+    canvas.height = Math.max(1, Math.round(source.height * scale));
+    canvas
+      .getContext("2d")!
+      .drawImage(source, 0, 0, canvas.width, canvas.height);
+    return {
+      snapshotId: mesh.snapshotId,
+      reference:
+        value && /^(face|edge):/.test(value.item.id)
+          ? value.item.id
+          : undefined,
+      pngDataUrl: canvas.toDataURL("image/png"),
+      note: "",
+      camera: {
+        position: rt.camera.position.toArray(),
+        target: rt.controls.target.toArray(),
+        up: rt.camera.up.toArray(),
+        fov: rt.camera.fov,
+      },
+    };
+  }
+  function annotate(value?: Pick) {
+    setMenu(undefined);
+    try {
+      setCapture(capturedView(value));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+  async function referencePick(value: Pick) {
+    if (attaching || busy || selecting) return;
+    const token = generation.current;
+    setMenu(undefined);
+    setAttaching(true);
+    setError("");
+    try {
+      const asset = await saveMarkup(capturedView(value));
+      if (token === generation.current) attached(asset);
+    } catch (e) {
+      if (token === generation.current)
+        setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (token === generation.current) setAttaching(false);
+    }
+  }
+  useEffect(() => {
+    setMenu(undefined);
+  }, [mesh?.snapshotId]);
+  useEffect(() => {
+    if (!menu) return;
+    menuRef.current
+      ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+      ?.focus();
+    const dismiss = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenu(undefined);
+    };
+    const resize = () => setMenu(undefined);
+    document.addEventListener("pointerdown", dismiss);
+    window.addEventListener("resize", resize);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      window.removeEventListener("resize", resize);
+    };
+  }, [menu]);
   return (
     <section className="cad-model-panel" aria-label="Native 3D workspace">
       <div className="cad-view-toolbar">
@@ -770,6 +1083,7 @@ export function CadModelView({
             setSelectMode("edge");
             setSketching(false);
             setMeasuring(false);
+            if (mesh?.detail === "overview") void refresh("detailed");
           }}
         >
           Edges
@@ -808,9 +1122,19 @@ export function CadModelView({
           <Ruler size={12} /> Dimensions
         </button>
         <button
+          disabled={!mesh || busy || selecting || attaching || sketching}
+          onClick={() => annotate(selected)}
+        >
+          <Pencil size={12} /> Annotate view
+        </button>
+        <button
           className={measuring ? "active" : ""}
           disabled={
-            !mesh || busy || selecting || assembly || mesh.detail === "overview"
+            !mesh ||
+            busy ||
+            selecting ||
+            assembly ||
+            (mesh.detail === "overview" && !canPickNative)
           }
           aria-pressed={measuring}
           onClick={() => {
@@ -827,7 +1151,10 @@ export function CadModelView({
       <div className="cad-view-stage">
         {mesh?.detail === "overview" && (
           <div className="preview-detail">
-            <span>Lightweight preview · exact selection loads separately</span>
+            <span>
+              Lightweight preview · click or right-click a face to select it
+              natively
+            </span>
             <button
               disabled={busy || loading}
               onClick={() => void refresh("detailed")}
@@ -859,7 +1186,11 @@ export function CadModelView({
                 </button>
                 <span>
                   {body.label}
-                  <small>{body.faceIds.length} faces</small>
+                  <small>
+                    {mesh.detail === "overview"
+                      ? "Combined display mesh"
+                      : `${body.faceIds.length} faces`}
+                  </small>
                 </span>
                 <button
                   className="text-button"
@@ -929,15 +1260,24 @@ export function CadModelView({
           <div className="cad-view-caption">
             {sketching
               ? "Drag on the face to draw. Numeric values remain editable."
-              : "Drag to orbit · scroll to zoom · right-drag to pan"}
+              : "Click to select · right-click for actions · drag to orbit · scroll to zoom · right-drag to pan"}
             <span>
-              {mesh.faces.length} faces · {mesh.triangleCount.toLocaleString()}{" "}
-              triangles · mm
+              {mesh.detail === "overview"
+                ? "Native face picking"
+                : `${mesh.faces.length} faces`}{" "}
+              · {mesh.triangleCount.toLocaleString()} triangles · mm
             </span>
           </div>
         )}
         {loading && mesh && (
           <div className="cad-view-loading">Updating native geometry…</div>
+        )}
+        {(selecting || attaching) && (
+          <div className="cad-view-loading" role="status">
+            {attaching
+              ? "Attaching model reference…"
+              : "Resolving native face…"}
+          </div>
         )}
       </div>
       {error && (
@@ -986,6 +1326,20 @@ export function CadModelView({
               ? `${selected.item.kind} · ${n(selected.item.areaMm2)} mm²${selected.item.feature ? " · " + selected.item.feature : ""}`
               : `Length ${n(selected.item.lengthMm ?? 0)} mm`}
           </span>
+          {!selected.item.id.startsWith("view:") && (
+            <button
+              disabled={busy || selecting || attaching}
+              onClick={() => void referencePick(selected)}
+            >
+              Reference {selected.kind} in prompt
+            </button>
+          )}
+          <button
+            disabled={busy || selecting || attaching || sketching}
+            onClick={() => annotate(selected)}
+          >
+            Draw instructions
+          </button>
           <button
             disabled={busy || selecting}
             onClick={() => {
@@ -998,25 +1352,16 @@ export function CadModelView({
           >
             Clear
           </button>
-          {face?.frame &&
-            !measuring &&
-            canSketch &&
-            mesh?.bodies.length === 1 && (
-              <button
-                className="accent"
-                disabled={!editable || busy || selecting}
-                onClick={() => {
-                  setProfile({ kind: "circle", center: [0, 0], diameter: 4 });
-                  setFeatureName(
-                    "FaceFeature" + Date.now().toString().slice(-5),
-                  );
-                  setSketching((v) => !v);
-                }}
-              >
-                <Pencil size={12} />
-                {sketching ? "Close sketch preview" : "Sketch on face"}
-              </button>
-            )}
+          {face?.frame && !measuring && canSketch && bodyCount === 1 && (
+            <button
+              className="accent"
+              disabled={!editable || busy || selecting}
+              onClick={() => (sketching ? setSketching(false) : beginSketch())}
+            >
+              <Pencil size={12} />
+              {sketching ? "Close sketch preview" : "Sketch on face"}
+            </button>
+          )}
         </div>
       )}
       {face && !face.frame && (
@@ -1024,7 +1369,7 @@ export function CadModelView({
           This native face is curved. Planar sketch attachment is unavailable.
         </p>
       )}
-      {face && canSketch && mesh && mesh.bodies.length > 1 && (
+      {face && canSketch && mesh && bodyCount > 1 && (
         <p className="cad-view-warning">
           Face features currently require a single solid body. Explicit
           multi-body scope is not available yet.
@@ -1292,6 +1637,180 @@ export function CadModelView({
             </button>
           )}
         </div>
+      )}
+      {menu &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            aria-label="Geometry actions"
+            className="geometry-menu"
+            style={{
+              left: Math.max(8, Math.min(menu.x, window.innerWidth - 268)),
+              top: Math.max(8, Math.min(menu.y, window.innerHeight - 340)),
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setMenu(undefined);
+                runtime.current?.renderer.domElement.focus();
+              }
+              if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+                e.preventDefault();
+                const items = [
+                  ...e.currentTarget.querySelectorAll<HTMLButtonElement>(
+                    "button:not(:disabled)",
+                  ),
+                ];
+                const i = items.indexOf(
+                  document.activeElement as HTMLButtonElement,
+                );
+                items[
+                  e.key === "Home"
+                    ? 0
+                    : e.key === "End"
+                      ? items.length - 1
+                      : (i + (e.key === "ArrowDown" ? 1 : -1) + items.length) %
+                        items.length
+                ]?.focus();
+              }
+            }}
+          >
+            <strong>{menu.pick?.item.label ?? "Model view"}</strong>
+            {menu.pick && !menu.pick.item.id.startsWith("view:") && (
+              <button
+                role="menuitem"
+                disabled={busy || selecting || attaching}
+                onClick={() => void referencePick(menu.pick!)}
+              >
+                Reference this {menu.pick.kind}
+              </button>
+            )}
+            <button
+              role="menuitem"
+              disabled={busy || selecting || attaching || sketching}
+              onClick={() => annotate(menu.pick)}
+            >
+              {menu.pick
+                ? "Draw instructions for this " + menu.pick.kind
+                : "Annotate this view"}
+            </button>
+            {menu.pick?.kind === "face" && (
+              <>
+                <button
+                  role="menuitem"
+                  disabled={!menu.pick.item.frame}
+                  onClick={() => {
+                    const frame = (menu.pick?.item as ViewFace).frame!;
+                    runtime.current?.controls.target.copy(v3(frame.origin));
+                    runtime.current?.orient(v3(frame.normal), v3(frame.v));
+                    setMenu(undefined);
+                  }}
+                >
+                  Look normal to face
+                </button>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    const rt = runtime.current,
+                      picked = menu.pick;
+                    if (rt && picked?.kind === "face") {
+                      const box = new THREE.Box3().setFromBufferAttribute(
+                        new THREE.Float32BufferAttribute(
+                          picked.item.positions,
+                          3,
+                        ),
+                      );
+                      const center = box.getCenter(new THREE.Vector3()),
+                        radius = Math.max(
+                          box.getSize(new THREE.Vector3()).length() / 2,
+                          0.01,
+                        );
+                      const distance =
+                        (radius /
+                          Math.sin(
+                            THREE.MathUtils.degToRad(rt.camera.fov / 2),
+                          )) *
+                        Math.max(1, 1 / rt.camera.aspect) *
+                        1.12;
+                      const normal = picked.item.frame
+                        ? v3(picked.item.frame.normal)
+                        : rt.camera.position
+                            .clone()
+                            .sub(rt.controls.target)
+                            .normalize();
+                      rt.controls.target.copy(center);
+                      rt.camera.position
+                        .copy(center)
+                        .addScaledVector(normal, distance);
+                      if (picked.item.frame)
+                        rt.camera.up.copy(v3(picked.item.frame.v));
+                      rt.controls.update();
+                      rt.render();
+                    }
+                    setMenu(undefined);
+                  }}
+                >
+                  Zoom to face
+                </button>
+                <button
+                  role="menuitem"
+                  disabled={
+                    busy ||
+                    selecting ||
+                    !editable ||
+                    !canSketch ||
+                    !menu.pick.item.frame ||
+                    bodyCount !== 1
+                  }
+                  onClick={beginSketch}
+                >
+                  Sketch on this face
+                </button>
+                {(!editable ||
+                  !canSketch ||
+                  !menu.pick.item.frame ||
+                  bodyCount !== 1) && (
+                  <small>
+                    {!menu.pick.item.frame
+                      ? "Curved face: use visual instructions."
+                      : !editable
+                        ? "Native edits require an editable project copy."
+                        : bodyCount !== 1
+                          ? "Face sketches currently require one solid body."
+                          : "Native face sketches are unavailable in this connection."}
+                  </small>
+                )}
+              </>
+            )}
+            <button
+              role="menuitem"
+              onClick={() => {
+                runtime.current?.fit();
+                setMenu(undefined);
+              }}
+            >
+              Fit model
+            </button>
+            <button
+              role="menuitem"
+              disabled={busy || selecting}
+              onClick={() => {
+                setMenu(undefined);
+                void pick(undefined);
+              }}
+            >
+              Clear selection
+            </button>
+          </div>,
+          document.body,
+        )}
+      {capture && (
+        <ModelMarkupEditor
+          capture={capture}
+          save={saveMarkup}
+          close={() => setCapture(undefined)}
+          attached={attached}
+        />
       )}
     </section>
   );

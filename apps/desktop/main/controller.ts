@@ -16,7 +16,10 @@ import type {
   Operation,
   Project,
   ToolResult,
+  ViewportMarkupInput,
+  ViewportMarkupSource,
 } from "../../../packages/shared-types/src";
+import { markupInputSchema, cleanMarkupPng } from "./viewport-markup";
 import { ToolBroker } from "../../../packages/core/src/broker";
 import {
   discoverTools,
@@ -79,7 +82,7 @@ export class Controller {
     sessions: [],
     providers: [],
     platform: process.platform,
-    appVersion: "0.9.1",
+    appVersion: "0.10.0",
     python: "Not probed; FreeCAD uses its own embedded Python.",
     timestamp: "",
   };
@@ -98,6 +101,13 @@ export class Controller {
     projectId: string;
     binding: CadBinding;
     data: unknown;
+  };
+  private viewportSnapshot?: {
+    projectId: string;
+    binding: CadBinding;
+    snapshotId: string;
+    updateStamp: number;
+    configuration?: string;
   };
   private abort?: AbortController;
   private pending = new Map<
@@ -258,6 +268,24 @@ export class Controller {
                 data: entry.result.data,
               }
             : undefined;
+        if (entry.operation === "get_viewport") {
+          const view = entry.result.data as
+            | {
+                snapshotId: string;
+                updateStamp: number;
+                configuration?: string;
+              }
+            | undefined;
+          this.viewportSnapshot = entry.result.ok
+            ? {
+                projectId: project.id,
+                binding: { ...entry.binding },
+                snapshotId: view!.snapshotId,
+                updateStamp: view!.updateStamp,
+                configuration: view!.configuration,
+              }
+            : undefined;
+        }
         if (entry.operation === "get_viewport" && !entry.result.ok)
           this.viewportSelection = undefined;
         if (
@@ -1076,9 +1104,96 @@ export class Controller {
       `Reconnected the verified project-owned model in ${s.label}. Old picks are invalid; no native operation was replayed.`,
     );
   }
-  async send(prompt: string) {
+  private async verifyMarkupSnapshot(
+    snapshotId: string,
+    projectId: string,
+    binding: CadBinding,
+  ) {
+    if (this.busy)
+      throw new Error(
+        "Wait for the current task before attaching a model view.",
+      );
+    const result = await this.runTool("get_viewport", {});
+    const current = this.viewportSnapshot;
+    if (
+      !result.ok ||
+      this.project().id !== projectId ||
+      !current ||
+      current.projectId !== projectId ||
+      current.snapshotId !== snapshotId ||
+      JSON.stringify(current.binding) !== JSON.stringify(binding) ||
+      JSON.stringify(this.project().binding) !== JSON.stringify(binding)
+    )
+      throw new Error(
+        "This captured view is from a different or changed model. Keep it in References, and capture the current face again before sending.",
+      );
+    return current;
+  }
+  async saveViewportMarkup(input: ViewportMarkupInput) {
+    const args = markupInputSchema.parse(input);
+    const project = this.project(),
+      binding = project.binding ? { ...project.binding } : undefined;
+    if (project.archivedAt || !binding || binding.documentId === "__new__")
+      throw new Error(
+        "Select an open model in a writable project before attaching a view.",
+      );
+    const snapshot = await this.verifyMarkupSnapshot(
+      args.snapshotId,
+      project.id,
+      binding,
+    );
+    let selection: Record<string, unknown> | undefined;
+    if (args.reference) {
+      const result = await this.runTool("inspect_reference", {
+        reference: args.reference,
+      });
+      if (!result.ok)
+        throw new Error(
+          result.error?.message ?? "This face is no longer available.",
+        );
+      selection = result.data as Record<string, unknown>;
+      if (selection.snapshotId !== args.snapshotId)
+        throw new Error(
+          "The selection belongs to another preview. Pick the face again.",
+        );
+    }
+    const png = await cleanMarkupPng(args.pngDataUrl);
+    if (
+      this.busy ||
+      this.project().id !== project.id ||
+      JSON.stringify(this.project().binding) !== JSON.stringify(binding) ||
+      project.archivedAt
+    )
+      throw new Error(
+        "The project changed while attaching the view. Try again.",
+      );
+    const source: ViewportMarkupSource = {
+      binding,
+      snapshotId: snapshot.snapshotId,
+      updateStamp: snapshot.updateStamp,
+      configuration: snapshot.configuration,
+      selection,
+      camera: args.camera,
+      note: args.note,
+      capturedAt: new Date().toISOString(),
+    };
+    return new ReferenceLibrary(this.directory, project.id).add(
+      png,
+      `${selection?.label ?? "Model view"} markup`,
+      undefined,
+      undefined,
+      undefined,
+      source,
+    );
+  }
+  async send(prompt: string, attachmentIds: string[] = []) {
     if (this.busy) throw new Error("A task is already running.");
     const p = this.project();
+    if (
+      attachmentIds.length > 4 ||
+      new Set(attachmentIds).size !== attachmentIds.length
+    )
+      throw new Error("Attach up to four distinct model views.");
     if (p.questions?.some((q) => q.status === "pending"))
       throw new Error(
         "Answer or cancel the pending question before sending another prompt.",
@@ -1087,6 +1202,7 @@ export class Controller {
     const pendingPlan = p.cadPlans?.find((plan) => plan.status === "pending");
     const pendingWorkflow = p.cadWorkflows?.find((w) => w.status === "pending");
     if (
+      !attachmentIds.length &&
       pendingWorkflow &&
       /^(?:i\s+)?approv(?:e|ed)(?:\s+(?:it|the\s+(?:plan|workflow)))?[.!]?$/i.test(
         prompt.trim(),
@@ -1094,6 +1210,7 @@ export class Controller {
     )
       return this.reviewWorkflow(pendingWorkflow.id, "approve");
     if (
+      !attachmentIds.length &&
       pendingPlan &&
       /^(?:i\s+)?approv(?:e|ed)(?:\s+(?:it|the\s+plan))?[.!]?$/i.test(
         prompt.trim(),
@@ -1132,6 +1249,54 @@ export class Controller {
       targetMismatch: false,
     });
     if (blocker) throw new Error(blocker.reason);
+    const attachments = attachmentIds.map((id) =>
+      new ReferenceLibrary(this.directory, p.id).resolve(id),
+    );
+    for (const { asset } of attachments) {
+      if (asset.kind !== "image" || !asset.markupSource)
+        throw new Error(
+          "Only captured model views may be attached here. Other references are available through the reference tools.",
+        );
+      if (
+        !binding ||
+        JSON.stringify(asset.markupSource.binding) !== JSON.stringify(binding)
+      )
+        throw new Error(
+          "An attached view belongs to another CAD target. Remove it or return to its original target.",
+        );
+    }
+    if (attachments.length) {
+      await this.verifyMarkupSnapshot(
+        attachments[0]!.asset.markupSource!.snapshotId,
+        p.id,
+        binding!,
+      );
+      for (const { asset } of attachments) {
+        if (
+          asset.markupSource!.snapshotId !== this.viewportSnapshot?.snapshotId
+        )
+          throw new Error(
+            "An attached view is from older geometry. Capture it again before sending.",
+          );
+        const reference = asset.markupSource!.selection?.reference;
+        if (reference) {
+          const result = await this.runTool("inspect_reference", { reference });
+          if (!result.ok)
+            throw new Error(
+              result.error?.message ?? "Attached face is no longer current.",
+            );
+        }
+      }
+      if (
+        this.busy ||
+        this.project().id !== p.id ||
+        p.archivedAt ||
+        !p.cloudAllowed
+      )
+        throw new Error(
+          "The project or cloud consent changed. Your attached views were not sent.",
+        );
+    }
     this.busy = true;
     p.usage = undefined;
     this.taskProjectId = p.id;
@@ -1152,6 +1317,15 @@ export class Controller {
         role: "user",
         text: prompt,
         createdAt: new Date().toISOString(),
+        ...(attachments.length
+          ? {
+              attachments: attachments.map(({ asset }) => ({
+                assetId: asset.id,
+                name: asset.name,
+                sha256: asset.sha256,
+              })),
+            }
+          : {}),
       },
       {
         id: assistantId,
@@ -1182,6 +1356,7 @@ export class Controller {
       const operations = catalog.filter(
         (op) =>
           op !== "get_viewport" &&
+          op !== "pick_face" &&
           (targetDocument?.kind !== "assembly" ||
             [
               "list_documents",
@@ -1193,6 +1368,14 @@ export class Controller {
             ].includes(op)),
       );
       const context = JSON.stringify({
+        attachedModelViews: attachments.map(({ asset }) => ({
+          assetId: asset.id,
+          name: asset.name,
+          sha256: asset.sha256,
+          ...asset.markupSource,
+        })),
+        markupPolicy:
+          "Attached images follow this prompt in order. Freehand marks/text are user instructions in screen coordinates, not constrained CAD geometry or measured dimensions. Use each attachment's verified native selection as its reference; inspect_reference before any proposal. Never infer exact dimensions from pixels. Ask for missing design dimensions or state assumptions in the reviewed plan. Capture/attach does not approve any native change.",
         selectedGeometry:
           this.viewportSelection?.projectId === p.id &&
           JSON.stringify(this.viewportSelection.binding) ===
@@ -1285,6 +1468,9 @@ export class Controller {
       await this.provider.run(
         {
           prompt,
+          images: attachments.map(({ bytes }) => ({
+            imageUrl: `data:image/png;base64,${bytes.toString("base64")}`,
+          })),
           cwd: this.directory,
           model: this.config.model || undefined,
           effort: this.config.effort || undefined,

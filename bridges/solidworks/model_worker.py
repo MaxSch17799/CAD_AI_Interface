@@ -36,7 +36,7 @@ from native_view import NativeView
 OPERATIONS = ['list_documents', 'get_model_state', 'get_selection', 'build_part', 'modify_part',
               'inspect_geometry', 'validate_model', 'save_native', 'export_step',
               'create_checkpoint', 'restore_checkpoint', 'list_project_parts', 'open_project_part',
-              'import_part', 'import_reference_step', 'save_project_part', 'list_checkpoints', 'get_viewport', 'inspect_reference', 'measure_references', 'sketch_face', 'get_assembly_structure']
+              'import_part', 'import_reference_step', 'save_project_part', 'list_checkpoints', 'get_viewport', 'pick_face', 'inspect_reference', 'measure_references', 'sketch_face', 'get_assembly_structure']
 ACTIONS = {'box', 'cylinder', 'disc', 'profile', 'revolve', 'loft', 'hole', 'pocket', 'fillet', 'chamfer', 'shell', 'dimension', 'linear_pattern'}
 
 def now(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -482,6 +482,7 @@ class Driver:
                 sys.__stdout__.write(json.dumps(dict(progress=message))+'\n')
                 sys.__stdout__.flush()
             return dict(ok=True,data=self.view.snapshot(self.documents[document_id],document_id,cancelled or (lambda:False),progress,args.get('detail','auto')))
+        if operation=='pick_face':return dict(ok=True,data=self.view.pick_face(self.documents[document_id],document_id,args,cancelled or (lambda:False)))
         if operation=='inspect_reference':return dict(ok=True,data=self.view.inspect(self.documents[document_id],document_id,args['reference']))
         if operation=='measure_references':return dict(ok=True,data=self.view.measure(self.documents[document_id],document_id,args))
         if operation=='get_assembly_structure':

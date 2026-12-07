@@ -13,6 +13,7 @@ import type {
 
 const supported = new Set([
   "get_viewport",
+  "pick_face",
   "inspect_reference",
   "measure_references",
   "sketch_face",

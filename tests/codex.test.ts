@@ -67,6 +67,30 @@ const request = {
 };
 beforeEach(() => vi.clearAllMocks());
 describe("Codex protocol with a fake process", () => {
+  it("delivers explicitly attached PNGs as image inputs rather than prompt text", async () => {
+    const f = fakeServer((m, s) => {
+      if (m.method === "turn/start") {
+        s({ id: m.id, result: { turn: { id: "image-turn" } } });
+        s({
+          method: "turn/completed",
+          params: {
+            threadId: "thread1",
+            turn: { id: "image-turn", status: "completed" },
+          },
+        });
+      }
+    });
+    const imageUrl = "data:image/png;base64,AAAA";
+    await new CodexProvider().run(
+      { ...request, images: [{ imageUrl }] },
+      () => {},
+      async () => ({ ok: true }),
+    );
+    const input = f.messages.find((m) => m.method === "turn/start")!.params
+      .input;
+    expect(input[1]).toEqual({ type: "image", url: imageUrl });
+    expect(input[0].text).not.toContain(imageUrl);
+  });
   it("reuses a repeated native question without displaying or answering it twice", async () => {
     let responses = 0;
     const f = fakeServer((m, s) => {

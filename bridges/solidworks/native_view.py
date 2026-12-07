@@ -10,6 +10,7 @@ from win32com.client import VARIANT
 from solidworks_mcp import binding
 from plane_measurement import measure_planes
 from native_read_budget import native_read_budget
+from ray_pick import nearest_face
 
 def dot(a,b):return sum(x*y for x,y in zip(a,b))
 def cross(a,b):return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
@@ -62,7 +63,52 @@ class NativeView:
 
     def inspect(self,model,document_id,reference):
         entity,record=self.resolve(model,reference)
-        return dict(documentId=document_id,reference=reference,updateStamp=record['stamp'],snapshotId=record['snapshot'],topology=record['kind'],**record['metadata'])
+        return dict(documentId=document_id,reference=reference,updateStamp=record['stamp'],configuration=record['configuration'],snapshotId=record['snapshot'],topology=record['kind'],**record['metadata'])
+
+    def pick_face(self,model,document_id,args,cancelled=lambda:False):
+        check=native_read_budget(self.require,cancelled)
+        check()
+        previous=self.cache.get(document_id)
+        self.require(previous and int(model.GetType())==1 and identity(previous['model'])==identity(model) and previous['data']['snapshotId']==args['snapshotId'], 'STALE_SELECTION','This preview is no longer current. Refresh the view before picking.')
+        stamp,configuration=previous['stamp'],previous['configuration']
+        self.require(int(model.GetUpdateStamp())==stamp and self.configuration(model)==configuration,'STALE_SELECTION','The model or configuration changed. Refresh the view before picking.')
+        origin=args['origin'];direction=args['direction']
+        self.require(len(origin)==len(direction)==3 and all(math.isfinite(v) and abs(v)<=1e7 for v in origin) and all(math.isfinite(v) for v in direction) and abs(math.hypot(*direction)-1)<.001,'INVALID_ARGUMENTS','Invalid camera ray.')
+        direction=unit(direction)
+        bodies=list(binding.wrap(model,self.s._mod.IPartDoc).GetBodies2(0,False) or ())
+        self.require(0<len(bodies)<=100,'VIEW_TOO_LARGE','Native picking supports up to 100 solid bodies.')
+        extension=binding.wrap(model.Extension,self.s._mod.IModelDocExtension)
+        # Native geometry query only: no SelectByRay/ClearSelection/activation/view changes.
+        count=int(extension.RayIntersections(VARIANT(pythoncom.VT_ARRAY|pythoncom.VT_DISPATCH,bodies),VARIANT(pythoncom.VT_ARRAY|pythoncom.VT_R8,[v/1000 for v in origin]),VARIANT(pythoncom.VT_ARRAY|pythoncom.VT_R8,direction),3,0.,0.0000001,True))
+        self.require(0<=count<=10000,'VIEW_TOO_LARGE','Native ray returned too many intersections.')
+        points=list(model.GetRayIntersectionsPoints() or ()) if count else []
+        topology=list(model.GetRayIntersectionsTopology() or ()) if count else []
+        check()
+        self.require(len(topology)==count,'INVALID_MESH','Native ray topology is incomplete.')
+        try:hit=nearest_face(points,topology,origin,direction,len(bodies))
+        except ValueError as exc:self.require(False,'AMBIGUOUS_PICK',str(exc))
+        self.require(int(model.GetUpdateStamp())==stamp and self.configuration(model)==configuration,'STALE_SELECTION','The model changed during picking. Refresh the view.')
+        if hit is None:return dict(snapshotId=args['snapshotId'],face=None)
+        _,_,bi,_,entity=hit
+        face=binding.wrap(entity,self.s._mod.IFace2)
+        positions=[round(float(v)*1000,6) for v in face.GetTessTriangles(True) or ()]
+        self.require(0<len(positions)<=self.MAX_TRIANGLES*9 and len(positions)%9==0 and all(math.isfinite(v) and abs(v)<=1e7 for v in positions),'MESH_UNAVAILABLE','The picked face cannot be highlighted within the preview limits.')
+        frame=self.frame(face,positions)
+        feature=None
+        try:feature=binding.wrap(face.GetFeature(),self.s._mod.IFeature).Name
+        except Exception:pass
+        metadata=dict(label='Picked face',bodyId='body:'+str(bi),kind='planar' if frame else 'curved',areaMm2=float(face.GetArea())*1e6,solidBodyCount=len(bodies))
+        if frame:metadata['frame']=frame
+        if feature:metadata['feature']=feature;metadata['label']=feature+' face'
+        raw=bytes(extension.GetPersistReference3(entity))
+        existing=next((key for key,record in self.refs.items() if record['snapshot']==args['snapshotId'] and record['kind']=='face' and record['raw']==raw),None)
+        self.require(len(self.refs)<8000 or existing,'VIEW_TOO_LARGE','Too many captured picks. Refresh the view.')
+        key=existing or self.remember(model,stamp,entity,'face',metadata,args['snapshotId'],configuration)
+        check()
+        self.resolve(model,key,'face')
+        data=dict(snapshotId=args['snapshotId'],face=dict(id=key,positions=positions,**metadata))
+        self.require(len(json.dumps(data))<=7000000,'VIEW_TOO_LARGE','Picked-face geometry exceeds the preview transport limit.')
+        return data
 
     def measure(self,model,document_id,args):
         first,second=args['first'],args['second']
@@ -95,10 +141,15 @@ class NativeView:
 
     def snapshot(self,model,document_id,cancelled=lambda:False,progress=lambda message:None,detail='auto'):
         check=native_read_budget(self.require,cancelled)
+        previous=self.cache.get(document_id)
+        previous_refs={key:row for key,row in self.refs.items() if identity(row['model'])==identity(model)}
         try:return self._snapshot(model,document_id,check,progress,detail)
         except Exception:
             self.refs={key:row for key,row in self.refs.items() if identity(row['model'])!=identity(model)}
             self.cache.pop(document_id,None)
+            if detail=='detailed' and previous and previous['stamp']==int(model.GetUpdateStamp()) and previous['configuration']==self.configuration(model):
+                self.cache[document_id]=previous
+                self.refs.update(previous_refs)
             raise
 
     def _snapshot(self,model,document_id,check=lambda:None,progress=lambda message:None,detail='auto'):
@@ -142,7 +193,7 @@ class NativeView:
             self.require(all(math.isfinite(v) and abs(v)<=1e7 for v in positions),'INVALID_MESH','Native mesh contains invalid coordinates.')
             self.require(int(model.GetUpdateStamp())==stamp and self.configuration(model)==configuration,'STALE_SELECTION','The model changed during preview. Refresh the view.')
             face_id='view:'+uuid.uuid4().hex
-            data=dict(snapshotId=snapshot,documentId=document_id,updateStamp=stamp,readAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),units='mm',detail='overview',bounds=dict(min=[min(positions[i::3]) for i in range(3)],max=[max(positions[i::3]) for i in range(3)]),faces=[dict(id=face_id,bodyId='body:overview',label='Whole-part preview',kind='overview',areaMm2=0,positions=positions)],edges=[],bodies=[dict(id='body:overview',label='Complete part preview',faceIds=[face_id],edgeIds=[])],triangleCount=count,source='SOLIDWORKS whole-part display tessellation',warnings=['Lightweight preview combines all solid bodies. Exact face/edge selection and per-body visibility require Load detailed geometry. This display mesh is not a geometry measurement.'])
+            data=dict(snapshotId=snapshot,documentId=document_id,updateStamp=stamp,configuration=configuration,readAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),units='mm',detail='overview',bounds=dict(min=[min(positions[i::3]) for i in range(3)],max=[max(positions[i::3]) for i in range(3)]),faces=[dict(id=face_id,bodyId='body:overview',label='Whole-part preview',kind='overview',areaMm2=0,positions=positions)],edges=[],bodies=[dict(id='body:overview',label='Complete part preview',faceIds=[face_id],edgeIds=[])],triangleCount=count,source='SOLIDWORKS whole-part display tessellation',warnings=['Lightweight preview combines all solid bodies. Click a face for exact native selection. Edge selection and per-body visibility require Load detailed geometry. This display mesh is not a geometry measurement.'])
             self.require(len(json.dumps(data))<=7000000,'VIEW_TOO_LARGE','The native preview exceeds the 7 MB transport-safe limit.')
             if document_id not in self.cache and len(self.cache)>=3:
                 retired=self.cache.pop(next(iter(self.cache)))['data']['snapshotId']
@@ -211,7 +262,7 @@ class NativeView:
         bounds=dict(min=[min(min(face['positions'][axis::3]) for face in faces) for axis in range(3)],max=[max(max(face['positions'][axis::3]) for face in faces) for axis in range(3)])
         self.require(int(model.GetUpdateStamp())==stamp,'STALE_SELECTION','The model changed during tessellation. Refresh the view.')
         self.require(self.configuration(model)==configuration,'STALE_SELECTION','The native configuration changed during tessellation. Refresh the view.')
-        data=dict(snapshotId=snapshot,documentId=document_id,updateStamp=stamp,readAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),units='mm',detail='detailed',bounds=bounds,faces=faces,edges=edges,bodies=bodies,triangleCount=triangle_count,source='SOLIDWORKS native assembly display tessellation (view only)' if assembly else 'SOLIDWORKS native display tessellation',warnings=list(set(warnings)))
+        data=dict(snapshotId=snapshot,documentId=document_id,updateStamp=stamp,configuration=configuration,readAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),units='mm',detail='detailed',bounds=bounds,faces=faces,edges=edges,bodies=bodies,triangleCount=triangle_count,source='SOLIDWORKS native assembly display tessellation (view only)' if assembly else 'SOLIDWORKS native display tessellation',warnings=list(set(warnings)))
         self.require(len(json.dumps(data))<=7000000,'VIEW_TOO_LARGE','The complete native preview exceeds the 7 MB transport-safe limit.')
         self.cache[document_id]=dict(stamp=stamp,configuration=configuration,model=model,data=data)
         while len(self.cache)>3:

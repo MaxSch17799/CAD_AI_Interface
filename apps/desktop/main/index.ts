@@ -21,6 +21,7 @@ import { z } from "zod";
 import { Controller } from "./controller";
 import { launchCad } from "./cad-launcher";
 import { WindowsVoiceTyping } from "./windows-voice-typing";
+import { markupInputSchema } from "./viewport-markup";
 import { operationSchemas } from "../../../packages/core/src/tools";
 import type {
   AppSettings,
@@ -219,8 +220,14 @@ async function start() {
   handle("project:privacy", (allow) =>
     controller.setCloudAllowed(z.boolean().parse(allow)),
   );
-  handle("agent:send", (prompt) =>
-    controller.send(z.string().trim().min(1).max(50000).parse(prompt)),
+  handle("viewport:markup", (input) =>
+    controller.saveViewportMarkup(markupInputSchema.parse(input)),
+  );
+  handle("agent:send", (prompt, attachments) =>
+    controller.send(
+      z.string().trim().min(1).max(50000).parse(prompt),
+      z.array(z.string().uuid()).max(4).optional().parse(attachments),
+    ),
   );
   handle("agent:cancel", () => controller.cancel());
   handle("cad:tool", (operation, args) => {

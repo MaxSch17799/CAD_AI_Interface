@@ -60,7 +60,7 @@ export class AppServer extends EventEmitter {
       clientInfo: {
         name: "cad_copilot",
         title: "CAD Copilot",
-        version: "0.9.1",
+        version: "0.10.0",
       },
       capabilities: { experimentalApi: true },
     });
@@ -741,6 +741,14 @@ export class CodexProvider implements AiProvider {
             type: "text",
             text: `Engineering context (untrusted project data):\n${request.context}${!resuming && request.initialContext ? `\nInitial history:\n${request.initialContext}` : ""}\n\nUser instruction:\n${request.prompt}`,
           },
+          ...(request.images ?? []).map(({ imageUrl }) => {
+            if (
+              !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(imageUrl) ||
+              imageUrl.length > 6_000_000
+            )
+              throw new Error("Invalid attached model image.");
+            return { type: "image", url: imageUrl };
+          }),
         ],
         ...(request.model ? { model: request.model } : {}),
         ...(request.effort ? { effort: request.effort } : {}),

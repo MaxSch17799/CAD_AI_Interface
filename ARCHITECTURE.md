@@ -1,5 +1,13 @@
 # Architecture
 
+## Native picking and model-view instructions (0.10)
+
+Overview display triangles never stand in for native topology. The typed viewer-only `pick_face` broker operation checks the cached document instance, snapshot, native revision and configuration; `IModelDocExtension.RayIntersections` queries actual bodies without altering native selection, view or activation. The worker immediately reads hit/topology arrays, rejects front-edge/tangent/coincident ambiguity, chooses the nearest forward face, captures its persistent reference and returns only that face's bounded highlight tessellation. Repeated picks reuse a token. Full native edge picking and local body visibility still use detailed topology. Geometry buffers are stripped from operation records and agent discovery.
+
+The renderer serializes picks, invalidates late results on new gestures/navigation/target changes, and opens context actions only after native verification. Drawing instructions freezes a viewport-only capture with normalized screen-space marks. A strict `viewport:markup` IPC rechecks the bound native snapshot/reference and validates, decodes and re-encodes a bounded PNG. Immutable project references retain source binding, snapshot/revision/configuration, verified selection, camera, user note and hash. Camera/marks are descriptive user data, never measured geometry.
+
+Draft attachment IDs remain project-local. Explicit Send rechecks cloud consent, project ownership, immutable bytes/hash, target, snapshot and native references before delivery. The provider sends native `turn/start` image items; base64 pixels never enter project messages, operation logs or textual prompts. Messages retain only asset IDs/names/hashes, and historical views stay previewable through References. Saving/previewing/annotating starts no AI turn and authorizes no native write. Stale views must be recaptured for a new prompt; native operation guards still apply after dispatch.
+
 ## Chat layout and operating-system voice typing (0.9.1)
 
 The constrained chat column separates a nonshrinking composer from one flexible scroll pane containing its headers/model/messages/activity/reviews. Workflow cards participate in normal flow; command previews can scroll locally. Autoscroll targets the pane only and follows new content only while the engineer remains near its end. It never scrolls an overflow-hidden app ancestor. Short viewport styles bound the textarea and compact optional labels.

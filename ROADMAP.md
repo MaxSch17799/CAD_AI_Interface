@@ -21,7 +21,9 @@ Version 0.7 starts the multimodal phase: public web research, project downloads/
 
 Priority is reliable project-bound native modelling and recovery across FreeCAD and SOLIDWORKS, including Connected/Maker compatibility. Broad features must not be labelled complete until their native implementation and acceptance checks pass.
 
-## Current implementation priorities (0.9)
+## Current implementation priorities (0.10)
+
+0.10 adds progressive native face picking on lightweight previews, right-click reference/sketch/normal/zoom actions and viewport instruction attachments with freehand, arrows, rectangles and text. Actual PNG delivery and native selection metadata passed a live Codex test. These are screen-space instructions, not a general constrained sketch editor. Next interaction work: broader constrained profiles, native sketch pictures/reference planes, exact assembly component-face editing, and additional native measurement types. Edge selection still loads detailed topology.
 
 0.9.1 corrects long-workflow chat scrolling and adds a Windows voice typing launcher. Integrated recording/transcription, independent speech language controls and offline recognition remain future work; the current button delegates those controls to Windows.
 

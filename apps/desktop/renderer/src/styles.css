@@ -1477,12 +1477,14 @@ summary {
   }
 }
 .dialog-overlay {
+  z-index: 100;
   position: fixed;
   inset: 0;
   background: #0009;
   backdrop-filter: blur(4px);
 }
 .dialog {
+  z-index: 101;
   position: fixed;
   top: 50%;
   left: 50%;
@@ -2101,4 +2103,147 @@ summary {
   padding: 0;
   margin: 0;
   min-width: 0;
+}
+.geometry-menu {
+  position: fixed;
+  z-index: 90;
+  width: 260px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 40px #0008;
+  border-radius: 10px;
+  padding: 10px;
+}
+.geometry-menu strong {
+  padding: 5px;
+  overflow-wrap: anywhere;
+}
+.geometry-menu button {
+  text-align: left;
+  justify-content: flex-start;
+  padding: 9px;
+}
+.geometry-menu small {
+  color: var(--muted);
+  line-height: 1.5;
+  padding: 4px;
+}
+.markup-dialog {
+  width: min(1000px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+}
+.markup-dialog h2 {
+  margin: 0;
+}
+.markup-dialog > p {
+  margin: 0;
+}
+.markup-tools,
+.markup-actions,
+.model-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.markup-tools button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.markup-canvas-frame {
+  min-height: 80px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #151d27;
+  overflow: auto;
+  flex: 1 1 auto;
+}
+.markup-canvas-frame canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 48vh;
+  width: auto;
+  height: auto;
+  touch-action: none;
+  cursor: crosshair;
+}
+.markup-dialog label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+.markup-dialog input,
+.markup-dialog textarea {
+  width: 100%;
+  min-width: 0;
+}
+.markup-dialog textarea {
+  min-height: 56px;
+  max-height: 120px;
+  resize: vertical;
+}
+.markup-actions {
+  justify-content: flex-end;
+  position: sticky;
+  bottom: 0;
+  background: var(--panel);
+  padding-top: 6px;
+}
+.model-attachments {
+  padding: 5px 0;
+  max-height: 90px;
+  overflow: auto;
+}
+.model-attachment {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  max-width: 100%;
+}
+.model-attachment button {
+  border: 0;
+  font-size: 11px;
+  padding: 5px 7px;
+}
+.model-attachment button:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 280px;
+}
+.attached-view-preview {
+  max-width: 100%;
+  max-height: 65vh;
+  object-fit: contain;
+}
+@media (max-height: 550px) {
+  .markup-dialog {
+    gap: 5px;
+  }
+  .markup-dialog > p {
+    font-size: 11px;
+  }
+  .markup-canvas-frame canvas {
+    max-height: 34vh;
+  }
+  .markup-dialog textarea {
+    min-height: 34px;
+  }
+  .model-attachments {
+    max-height: 48px;
+  }
 }
