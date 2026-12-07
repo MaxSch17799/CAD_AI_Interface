@@ -23,6 +23,8 @@ Priority is reliable project-bound native modelling and recovery across FreeCAD 
 
 ## Current implementation priorities (0.9)
 
+0.9.1 corrects long-workflow chat scrolling and adds a Windows voice typing launcher. Integrated recording/transcription, independent speech language controls and offline recognition remain future work; the current button delegates those controls to Windows.
+
 0.9 starts R6's staged native executor for SOLIDWORKS parts: bounded reviewed commands, independent checks, native saved milestones, explicit continuation and terminal failure/restart handling. The live three-stage plate fixture passed through Codex and native CAD. Next: richer design specifications/dependencies and reference-plane pictures/overlays, followed by project-owned assembly construction/mates and dependency recovery. Assembly viewing remains read-only. Workbench/defaults/usage/ZIP reliability work shipped in 0.8; see the current [implementation plan](docs/engineering-workbench-plan.md).
 
 The 0.7.1 patch delivered local activity attribution, native timing, bounded geometry/dimension pages, dimension-inventory reuse and graceful preview-budget handling. These are retained alongside the newer workbench and native stage qualification.

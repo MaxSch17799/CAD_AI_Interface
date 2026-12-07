@@ -60,7 +60,7 @@ export class AppServer extends EventEmitter {
       clientInfo: {
         name: "cad_copilot",
         title: "CAD Copilot",
-        version: "0.9.0",
+        version: "0.9.1",
       },
       capabilities: { experimentalApi: true },
     });

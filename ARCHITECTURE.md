@@ -1,5 +1,11 @@
 # Architecture
 
+## Chat layout and operating-system voice typing (0.9.1)
+
+The constrained chat column separates a nonshrinking composer from one flexible scroll pane containing its headers/model/messages/activity/reviews. Workflow cards participate in normal flow; command previews can scroll locally. Autoscroll targets the pane only and follows new content only while the engineer remains near its end. It never scrolls an overflow-hidden app ancestor. Short viewport styles bound the textarea and compact optional labels.
+
+The no-argument `input:voice-typing` IPC focuses no external application and accepts no arbitrary keyboard input. Main validates the sender, project editability, platform, foreground state and repeated calls, then runs the packaged fixed Windows helper with an absolute PowerShell path and hidden window. Native `SendInput` checks the foreground handle and held modifiers before the fixed Win+H sequence. Windows owns the microphone UI, language, connectivity and privacy policy. A successful shortcut dispatch does not assert that Windows is listening. CAD Copilot neither captures audio nor changes speech settings; text arrives through the normal editable draft input.
+
 ## Reviewed native stages (0.9)
 
 `core/cad-workflow.ts` validates bounded declarative part stages and independent whole-part checks. The host tool proposes a spec only; main captures its immutable native identity and SHA-256 over commands/checks/order/pause policy/initial target. Renderer review travels through validated named IPC. Approval/Continue use the controller task lock; Continue includes the expected stage index so a delayed duplicate cannot advance a later milestone.

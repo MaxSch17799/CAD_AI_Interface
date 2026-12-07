@@ -1,5 +1,7 @@
 # CAD Copilot
 
+Version 0.9.1 fixes chat overflow during long staged work: the composer stays visible while messages, approvals and workflow cards scroll in one pane. A **Dictate** button focuses the prompt and opens Windows voice typing (Win+H). Windows handles online speech recognition and microphone settings; speech stays in the editable draft until Send. See [validation](docs/validation-0.9.1-2026-12-07.md).
+
 A local Windows desktop engineering workspace built with Electron, React and TypeScript. Codex and CAD connect through separate adapters. This is an early development version implementing the first proof-of-concept slice of the [project brief](PROJECT_BRIEF.txt), not the completed universal engineering platform.
 
 Version 0.9 adds reviewed SOLIDWORKS part workflows with small stages, independent geometry checks, native revision saves and explicit milestone continuation. Successful edits remain distinct from failed verification or save; stopped stages are never replayed. A live Codex/native three-stage plate qualification passed. See the [workbench guide](docs/workbench.md), [implementation progress](docs/engineering-workbench-plan.md) and [0.9 validation report](docs/validation-0.9-2026-12-07.md).

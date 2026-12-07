@@ -33,6 +33,10 @@ SUM/MIN/MAX/AVERAGE, comparisons and listed scalar functions are supported. Cycl
 
 ## Staged native part workflows
 
+Messages, workflow cards and live activity share one scroll pane; the prompt stays at the bottom of the window. Scrolling up to review earlier work pauses automatic following. Long command details remain expandable without moving the composer off-screen.
+
+**Dictate** focuses the prompt and opens Windows voice typing, the same Windows facility available with **Win+H**. Review or edit the resulting draft, then Send. The Windows panel owns start/stop and microphone/language settings. It uses online recognition and needs internet and a working microphone; app cloud consent still separately controls sending the text/project context to the AI. No CAD Copilot speech API key is needed. See [Microsoft's voice typing guide](https://support.microsoft.com/en-us/accessibility/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc).
+
 For complex part work, the agent can propose **Review staged CAD workflow**. The first release supports SOLIDWORKS parts: 2–8 stages, up to 12 features per stage and 64 total. Only the first stage can create a new part; remaining stages modify that exact returned project model. Existing-part workflows require an owned editable part. Assemblies and FreeCAD do not expose this tool.
 
 Review the expected solid count, volume/tolerance and optional X/Y/Z size/tolerance for each milestone; expand **Reviewed commands** for the native operations. Tolerances are absolute mm³/mm. **Approve workflow** authorizes those stages, geometry checks and native saves. By default execution pauses after each verified and saved milestone. Inspect it using **Model & chat** or **Model details**, then **Continue with stage N**, **Stop remaining stages** or **Request revised workflow**. The continuation runs locally without another AI turn. A late repeated Continue belongs only to its displayed stage.

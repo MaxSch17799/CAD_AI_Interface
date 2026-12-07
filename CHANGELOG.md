@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1 - 2026-12-07
+
+- Fixed a reproduced missing-composer bug: tall workflow/review cards lived outside the scrolling message area, could push the prompt below the viewport, and left no usable page scroll. Messages, model content, activity and review cards now share a constrained scroll pane with a separate nonshrinking composer.
+- Removed ancestor-moving `scrollIntoView` autoscroll, retained earlier reading positions during updates, and compacted the composer at short viewport heights. Tested long workflow histories, expanded commands, model focus, retained drafts, minimum sizes and 150%/200% zoom.
+- Added a Windows voice typing button with prompt focus, editable draft retention, fixed Win+H helper, foreground/modifier guards, hidden execution, duplicate-launch throttling and a manual shortcut fallback. Windows owns recording/transcription/privacy; no audio or speech API key is collected by CAD Copilot.
+
 ## 0.9.0 - 2026-12-07
 
 - Added bounded reviewed SOLIDWORKS part workflows: 2–8 stages, at most 12 features per stage/64 total, mandatory whole-part body/volume checks and optional axis-size checks, followed by native revision saves. Default pauses expose Continue for the next exact stage without another AI turn.
