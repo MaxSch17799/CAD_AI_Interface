@@ -1,10 +1,13 @@
 """Local upgrade evidence only. Reads the application's project DB, never provider auth."""
 import hashlib,json,os,sqlite3,sys
+import re
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 artifacts=root/'artifacts';artifacts.mkdir(exist_ok=True)
 source=Path(os.environ['APPDATA'])/'CAD Copilot'/'workspace'/'projects.db'
-backup=artifacts/'pre-0.8-upgrade.db'
+version=os.environ.get('CAD_COPILOT_UPGRADE_VERSION',json.loads((root/'package.json').read_text())['version'].rsplit('.',1)[0])
+assert re.fullmatch(r'[0-9]+\.[0-9]+',version),'Use a numeric major.minor upgrade version.'
+backup=artifacts/('pre-'+version+'-upgrade.db')
 def open_readonly(path):return sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)
 def records(db):return {id:json.loads(data) for id,data in db.execute('select id,data from projects')}
 if sys.argv[1]=='backup':
@@ -25,6 +28,6 @@ elif sys.argv[1]=='compare':
         raw_before=dict(before.execute('select id,data from projects'))
         raw_after=dict(after.execute('select id,data from projects'))
         report['exactProjectPayloads']=sum(raw_before[id]==raw_after[id] for id in raw_before)
-        (artifacts/'upgrade-preservation-0.8.json').write_text(json.dumps(report,indent=2))
+        (artifacts/('upgrade-preservation-'+version+'.json')).write_text(json.dumps(report,indent=2))
         print(json.dumps(report))
 else:raise ValueError('Use backup or compare.')

@@ -1,15 +1,15 @@
 # Engineering workbench and reliability implementation plan
 
-Updated 7 December 2026 for 0.8. Audited baseline: 0.7.0 / `0a731cf`; the original requirements below remain the full plan. The 0.8 increment implements the bounded workbench services and substantial reliability/lifecycle work, with the first native body-scope guard. Advanced reference-guided features and assemblies remain open; no user Peli build was replayed. See [validation](validation-0.8-2026-12-07.md).
+Updated 7 December 2026 for 0.9. Audited baseline: 0.7.0 / `0a731cf`; the original requirements below remain the full plan. Version 0.8 implemented bounded workbench services and substantial reliability/lifecycle work. Version 0.9 adds the first reviewed native stage executor: geometry checks and native save after every bounded part stage, explicit milestone continuation, immutable authorization and no replay after failure. Three stages passed through live Codex and SOLIDWORKS on a synthetic fixture. Advanced reference-guided features and assemblies remain open; no user Peli build was replayed.
 
-| Workstream | Delivered in 0.8 | Remaining qualification/scope |
+| Workstream | Delivered through 0.9 | Remaining qualification/scope |
 | --- | --- | --- |
 | R1 | Separate AI/CAD/workspace tasks; serialized diagnostics and native-PID helper lease; parent-disconnect cancellation; pre-dispatch/outcome receipts; usage and tool/repeat/token/time guards; compact resumed context and turn-local vision reuse | Per-feature crash transactions, cost attribution for every upstream activity, broader native failure races and retention |
 | R2 | SOLIDWORKS default/explicit preference; one bounded startup admission; owned-model read reconnection by unique identity; exact unstarted new-part approval continuation | Existing-document approval migration remains conservative; unsaved/unverified targets require selection/copy; stopped-process startup and FreeCAD autostart need broader live qualification |
 | R3 | Persisted general/native-protocol questions; single answers; restart continuation; exact Pelican terms/file receipts and executor | No real agreement accepted during testing; other authenticated/interactive gates need separate adapters |
 | R4 | Immediate folders; immutable bounded text revisions; ZIP inventory/CRC/size/path checks; retained batch payloads and idempotent reference indexing | Indexing is a separate transaction; broader file formats, search/retention and project export remain future work |
 | R5 | Scalar/unit worker; editable table graph, ranges/aggregates/lazy conditionals, staleness/cycles/literals; source-preserving XLSX I/O and metadata round trips | Full Excel semantics, named/cross-sheet ranges, rich report dependencies and broader quantity/display editing remain outside the declared subset |
-| R6 | Lightweight native preview; body inventory; exact named-body stages, trimmed support-point checks, collateral-body guard/rollback and outside-edit detection | Full staged-spec executor, images on planes/overlays, richer native features, broad multi-body finishing and articulated assemblies/mates/dependency recovery |
+| R6 | Lightweight native preview; body inventory; named-body/trimmed-face/collateral guards; 0.9 bounded SOLIDWORKS part stage executor with reviewed checks, saved milestones and failure/restart handling | Richer design-spec/dependency execution, images on planes/overlays, richer native features, broad multi-body finishing and articulated assemblies/mates/dependency recovery |
 
 ## Intended experience
 

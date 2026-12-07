@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0 - 2026-12-07
+
+- Added bounded reviewed SOLIDWORKS part workflows: 2–8 stages, at most 12 features per stage/64 total, mandatory whole-part body/volume checks and optional axis-size checks, followed by native revision saves. Default pauses expose Continue for the next exact stage without another AI turn.
+- Bound workflow approval to commands/checks/order/pause policy and initial target/revision. Continuation retains the exact owned document/model/configuration/revision. Delayed duplicate Continue cannot advance another milestone; changed targets/sessions require a new workflow.
+- Recorded native write, checks and save separately. Failed checks/saves retain completed work and never replay writes; running stages become interrupted after restart. Added native configuration preconditions and consistent inspection snapshot guards.
+- Fixed XLSX metadata round trips with trailing blank rows/cells while retaining source types and formula/literal intent. Visible edits and appended data invalidate stale metadata; cached Excel results remain untrusted.
+- Added stage/recovery/UI regressions and a live Codex/controller/broker/SOLIDWORKS three-stage plate qualification, including stale-configuration rejection and preservation of existing native documents.
+
 ## 0.8.0 - 2026-12-07
 
 - Added persistent question/option/change cards and official App Server user-input handling. One answer resumes one request; shutdown recovery retains pending questions without stale RPC IDs. CAD approval remains separate.

@@ -1,5 +1,13 @@
 # Architecture
 
+## Reviewed native stages (0.9)
+
+`core/cad-workflow.ts` validates bounded declarative part stages and independent whole-part checks. The host tool proposes a spec only; main captures its immutable native identity and SHA-256 over commands/checks/order/pause policy/initial target. Renderer review travels through validated named IPC. Approval/Continue use the controller task lock; Continue includes the expected stage index so a delayed duplicate cannot advance a later milestone.
+
+`main/cad-workflow.ts` runs only a verified prefix followed by unstarted stages. Every read/write/save still uses the typed broker. Main grants one exact command tuple from the reviewed spec; automatic mode does not bypass workflow review. Existing-part stages bind to project-owned model/document/configuration/update stamp. New builds derive the remaining target only from the first returned owned model. Native revision/configuration preconditions run inside the SOLIDWORKS helper mutex; model-state reads reject changed start/end snapshots.
+
+Stage records retain write result, independent checks and native save separately. A verified milestone requires native validity, body count/volume and optional X/Y/Z bounds, then the same clean owned model after save with passing geometry. Failure keeps partial geometry/checkpoints and terminates the workflow; no failed operation is replayed. Cancellation stops new operations. Shutdown converts running stages to interrupted, and session replacement never silently migrates approval. Native UI/plugins do not share the helper mutex, so these guards do not constitute a native crash transaction or external edit lock.
+
 Version 0.8 adds main-owned workbench services behind validated preload IPC and provider-neutral tools. Project folders exist at creation. Text documents use immutable revision files, hashes and optimistic revision checks; the manifest is atomically replaced. ZIP validation precedes bounded CRC-checked extraction. A committed payload batch and idempotent reference indexing are separate transactions; indexing failures remain visible and retryable. Neither archive names nor document titles become filesystem paths.
 
 Questions persist exact text/options and one answer. A live answer resolves the existing suspended tool request; after restart a generic answer starts one explicit continuation. Manufacturer actions are separate: the qualified Pelican adapter captures complete terms/source/file/hash, rechecks them after acceptance, records dispatch before GET, and never automatically replays an interrupted download. Generic Yes does not authorize native writes. Native App Server questions use the same service; secret elicitation is rejected.

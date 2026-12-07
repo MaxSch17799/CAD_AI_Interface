@@ -21,9 +21,11 @@ Version 0.7 starts the multimodal phase: public web research, project downloads/
 
 Priority is reliable project-bound native modelling and recovery across FreeCAD and SOLIDWORKS, including Connected/Maker compatibility. Broad features must not be labelled complete until their native implementation and acceptance checks pass.
 
-## Current implementation priorities (0.7)
+## Current implementation priorities (0.9)
 
-The 0.7.1 patch delivers local activity attribution, native timing, bounded geometry/dimension pages, dimension-inventory reuse and graceful preview-budget handling. Large-model progressive display, automatic CAD target/startup recovery and actual provider usage/repeat controls remain urgent reliability work. General decisions/ZIPs and calculation tables then follow the workbench plan above.
+0.9 starts R6's staged native executor for SOLIDWORKS parts: bounded reviewed commands, independent checks, native saved milestones, explicit continuation and terminal failure/restart handling. The live three-stage plate fixture passed through Codex and native CAD. Next: richer design specifications/dependencies and reference-plane pictures/overlays, followed by project-owned assembly construction/mates and dependency recovery. Assembly viewing remains read-only. Workbench/defaults/usage/ZIP reliability work shipped in 0.8; see the current [implementation plan](docs/engineering-workbench-plan.md).
+
+The 0.7.1 patch delivered local activity attribution, native timing, bounded geometry/dimension pages, dimension-inventory reuse and graceful preview-budget handling. These are retained alongside the newer workbench and native stage qualification.
 
 1. **Create/edit/save/reopen and recovery:** implemented for SOLIDWORKS project working parts, persisted hashed snapshots, immutable revisions and separate-copy restore. Native lifecycle/restart/disk-reopen acceptance passed. Next: crash reconciliation/retention, dependency closures and stronger multi-process coordination. FreeCAD snapshot registration remains bridge-session-local.
 2. **Practical existing-part editing:** standalone SLDPRT import into an independent working copy, original preservation, native dimension edits and exact captured edge selectors are implemented and tested live. Version 0.5 adds in-app face/edge picks and verified selected-face chat context. Next: external-reference copying and broader close/destroy/configuration races. Arbitrary in-place external-file editing remains excluded.

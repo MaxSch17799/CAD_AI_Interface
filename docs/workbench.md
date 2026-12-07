@@ -31,6 +31,14 @@ SUM/MIN/MAX/AVERAGE, comparisons and listed scalar functions are supported. Cycl
 
 **Import XLSX** reads one data worksheet in a bounded worker and retains the original workbook/hash. Cached Excel formula results are discarded. Supported same-sheet formulas are translated from Excel's header/data row coordinates; external links and unsupported formulas are errors. **Export XLSX** writes formula inputs as text and preserves their intent, units and sources in a checksum-bound hidden metadata sheet. Reimport recalculates those inputs. Changes made to the visible Excel worksheet discard stale app metadata and import current visible values; literal text is not silently treated as a formula. This is a declared engineering subset, not a full Excel calculation engine.
 
+## Staged native part workflows
+
+For complex part work, the agent can propose **Review staged CAD workflow**. The first release supports SOLIDWORKS parts: 2–8 stages, up to 12 features per stage and 64 total. Only the first stage can create a new part; remaining stages modify that exact returned project model. Existing-part workflows require an owned editable part. Assemblies and FreeCAD do not expose this tool.
+
+Review the expected solid count, volume/tolerance and optional X/Y/Z size/tolerance for each milestone; expand **Reviewed commands** for the native operations. Tolerances are absolute mm³/mm. **Approve workflow** authorizes those stages, geometry checks and native saves. By default execution pauses after each verified and saved milestone. Inspect it using **Model & chat** or **Model details**, then **Continue with stage N**, **Stop remaining stages** or **Request revised workflow**. The continuation runs locally without another AI turn. A late repeated Continue belongs only to its displayed stage.
+
+The card distinguishes native edit completion, measured checks and native save confirmation. A successful edit followed by a failed check/save remains completed geometry; it is never automatically rebuilt. Later stages stop. Inspect the partial model and request a replacement workflow for remaining work. Cancellation stops new operations; restoring a checkpoint remains a separate reviewed action. Running stages become interrupted after app shutdown. A changed target, model, configuration, revision or native session requires a fresh workflow; existing approvals are not silently migrated. Native checks establish the listed geometry/integrity results, not strength, manufacturability or all design intent.
+
 ## Native inspection and recovery
 
 Large parts first load a lightweight whole-part mesh. It supports viewing, not exact topology selection or geometry measurement. **Load detailed geometry** requests face/edge data; complex parts may still exceed its read budget. Native dimensions remain separately paged.
@@ -45,4 +53,4 @@ The provider limits dynamic tool attempts and repeated unchanged failures, and s
 
 Unsaved workbench text/table inputs stay in a per-project local draft when switching tabs/projects or restarting. Save a document revision to create the durable project artifact. Drafts remain subject to browser storage capacity; a storage failure is shown in the editor.
 
-Richer sketch profiles, native reference pictures/overlays, full staged design-spec execution, articulated assemblies/mates and dependency recovery remain on the [roadmap](../ROADMAP.md).
+Richer sketch profiles, native reference pictures/overlays, richer design-spec dependencies, articulated assemblies/mates and dependency recovery remain on the [roadmap](../ROADMAP.md).
