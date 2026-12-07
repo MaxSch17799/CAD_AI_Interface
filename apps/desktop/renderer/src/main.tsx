@@ -22,6 +22,7 @@ import {
   Plug,
   Pin,
   Minimize2,
+  Mic,
   FileBox,
   AlertTriangle,
   MoreHorizontal,
@@ -275,6 +276,8 @@ function App() {
     "inspector" | "diagnostics" | "references" | "workbench"
   >("inspector");
   const [launchStatus, setLaunchStatus] = useState("");
+  const [voiceOpening, setVoiceOpening] = useState(false);
+  const [voiceHint, setVoiceHint] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [projectDialog, setProjectDialog] = useState<{
     id?: string;
@@ -302,7 +305,10 @@ function App() {
       available: boolean;
     }>
   >([]);
-  const end = useRef<HTMLDivElement>(null);
+  const chatScroll = useRef<HTMLDivElement>(null);
+  const promptInput = useRef<HTMLTextAreaElement>(null);
+  const followTail = useRef(true);
+  const scrollProject = useRef<string | undefined>(undefined);
   async function act<T>(fn: () => Promise<T>): Promise<T | undefined> {
     try {
       setError("");
@@ -384,12 +390,21 @@ function App() {
     currentProject?.binding?.documentId,
   ]);
   useEffect(() => {
-    // Some Chromium versions return a Promise here; effects must not return it as cleanup.
-    end.current?.scrollIntoView({ behavior: "smooth" });
+    const scroll = chatScroll.current;
+    if (!scroll) return;
+    if (scrollProject.current !== currentProject?.id) {
+      scrollProject.current = currentProject?.id;
+      followTail.current = true;
+    }
+    // Scroll this pane only. scrollIntoView can move overflow-hidden ancestors and hide the composer.
+    if (followTail.current) scroll.scrollTop = scroll.scrollHeight;
   }, [
-    snapshot?.projects
-      .find((p) => p.id === snapshot.activeProjectId)
-      ?.messages.at(-1)?.text,
+    currentProject?.id,
+    currentProject?.messages.at(-1)?.text,
+    currentProject?.cadWorkflows,
+    currentProject?.cadPlans,
+    currentProject?.questions,
+    snapshot?.approvals,
   ]);
   if (!snapshot)
     return (
@@ -490,6 +505,7 @@ function App() {
   };
   const send = async () => {
     if (blocker) return;
+    followTail.current = true;
     const text = prompt;
     setPrompt("");
     try {
@@ -780,467 +796,490 @@ function App() {
           <main
             className={`chat ${modelFocus && showModel ? "model-focused" : ""}`}
           >
-            <div className="chat-heading">
-              <div>
-                <div className="eyebrow">ENGINEERING SESSION</div>
-                <h1>{project.name}</h1>
-                <button
-                  className="text-button"
-                  aria-label="Manage current project"
-                  disabled={snapshot.busy}
-                  onClick={() => {
-                    setProjectName(project.name);
-                    setProjectDialog({
-                      id: project.id,
-                      archived: Boolean(project.archivedAt),
-                    });
-                  }}
-                >
-                  <Pencil size={12} /> Rename / archive
-                </button>
-              </div>
-              <span className="badge">
-                <ShieldCheck size={13} />
-                {config.mode === "ask"
-                  ? "Ask only"
-                  : config.mode === "plan"
-                    ? "Plan first"
-                    : config.mode === "automatic"
-                      ? "Automatic"
-                      : "Advanced"}
-              </span>
-            </div>
-            <div className={`target-summary ${!cad ? "needs-target" : ""}`}>
-              <div>
-                <small>THIS REQUEST WILL WORK IN</small>
-                <strong>
-                  {cad
-                    ? `${cad.label} · ${nativeDocument?.name ?? (createsParts ? "New part" : "New mounting plate")}`
-                    : "Choose a CAD application"}
-                </strong>
-                <p>
-                  {project.archivedAt
-                    ? "Archived project. Restore it to continue work."
-                    : !cad
-                      ? "Select an application on the left, then choose a new part or an open document above."
-                      : createsParts
-                        ? hasDocument
-                          ? nativeDocument?.writable &&
-                            nativeDocument.projectId === project.id
-                            ? "Editable project model. Feature plans create a recovery checkpoint before changes."
-                            : "View-only document for this project. Create a new part here, or select the project that owns this model to edit it."
-                          : "Describe the part. Review the complete feature plan before it creates a native file in this project."
-                        : cad.program === "freecad"
-                          ? "FreeCAD currently supports mounting plates. Choose SOLIDWORKS for other new parts."
-                          : "This connection can view models. Modelling tools are unavailable."}
-                </p>
-              </div>
-              {cad?.program === "freecad" &&
-                solidworks?.capabilities.includes("build_part") && (
+            <div
+              className="chat-scroll"
+              ref={chatScroll}
+              onScroll={(e) => {
+                const s = e.currentTarget;
+                followTail.current =
+                  s.scrollHeight - s.clientHeight - s.scrollTop < 80;
+              }}
+            >
+              <div className="chat-heading">
+                <div>
+                  <div className="eyebrow">ENGINEERING SESSION</div>
+                  <h1>{project.name}</h1>
                   <button
-                    onClick={() => chooseCad(solidworks.id)}
+                    className="text-button"
+                    aria-label="Manage current project"
                     disabled={snapshot.busy}
+                    onClick={() => {
+                      setProjectName(project.name);
+                      setProjectDialog({
+                        id: project.id,
+                        archived: Boolean(project.archivedAt),
+                      });
+                    }}
                   >
-                    Use SOLIDWORKS
+                    <Pencil size={12} /> Rename / archive
+                  </button>
+                </div>
+                <span className="badge">
+                  <ShieldCheck size={13} />
+                  {config.mode === "ask"
+                    ? "Ask only"
+                    : config.mode === "plan"
+                      ? "Plan first"
+                      : config.mode === "automatic"
+                        ? "Automatic"
+                        : "Advanced"}
+                </span>
+              </div>
+              <div className={`target-summary ${!cad ? "needs-target" : ""}`}>
+                <div>
+                  <small>THIS REQUEST WILL WORK IN</small>
+                  <strong>
+                    {cad
+                      ? `${cad.label} · ${nativeDocument?.name ?? (createsParts ? "New part" : "New mounting plate")}`
+                      : "Choose a CAD application"}
+                  </strong>
+                  <p>
+                    {project.archivedAt
+                      ? "Archived project. Restore it to continue work."
+                      : !cad
+                        ? "Select an application on the left, then choose a new part or an open document above."
+                        : createsParts
+                          ? hasDocument
+                            ? nativeDocument?.writable &&
+                              nativeDocument.projectId === project.id
+                              ? "Editable project model. Feature plans create a recovery checkpoint before changes."
+                              : "View-only document for this project. Create a new part here, or select the project that owns this model to edit it."
+                            : "Describe the part. Review the complete feature plan before it creates a native file in this project."
+                          : cad.program === "freecad"
+                            ? "FreeCAD currently supports mounting plates. Choose SOLIDWORKS for other new parts."
+                            : "This connection can view models. Modelling tools are unavailable."}
+                  </p>
+                </div>
+                {cad?.program === "freecad" &&
+                  solidworks?.capabilities.includes("build_part") && (
+                    <button
+                      onClick={() => chooseCad(solidworks.id)}
+                      disabled={snapshot.busy}
+                    >
+                      Use SOLIDWORKS
+                    </button>
+                  )}
+              </div>
+              <div className="workspace-view-tabs">
+                <button
+                  className={showModel ? "active" : ""}
+                  onClick={() => setShowModel(true)}
+                >
+                  <Box size={13} /> Model &amp; chat
+                </button>
+                <button
+                  className={!showModel ? "active" : ""}
+                  onClick={() => setShowModel(false)}
+                >
+                  Conversation
+                </button>
+                {showModel && (
+                  <button
+                    className="focus-model"
+                    onClick={() => setModelFocus((v) => !v)}
+                  >
+                    {modelFocus ? "Show conversation" : "Focus model"}
                   </button>
                 )}
-            </div>
-            <div className="workspace-view-tabs">
-              <button
-                className={showModel ? "active" : ""}
-                onClick={() => setShowModel(true)}
-              >
-                <Box size={13} /> Model &amp; chat
-              </button>
-              <button
-                className={!showModel ? "active" : ""}
-                onClick={() => setShowModel(false)}
-              >
-                Conversation
-              </button>
+              </div>
               {showModel && (
-                <button
-                  className="focus-model"
-                  onClick={() => setModelFocus((v) => !v)}
+                <Suspense
+                  fallback={
+                    <div className="cad-view-placeholder">
+                      Opening the 3D workspace…
+                    </div>
+                  }
                 >
-                  {modelFocus ? "Show conversation" : "Focus model"}
-                </button>
+                  <CadModelView
+                    key={`${project.id}:${project.binding?.sessionId}:${project.binding?.documentId}`}
+                    target={`${project.id}:${project.binding?.sessionId}:${project.binding?.documentId}`}
+                    documentId={project.binding?.documentId ?? ""}
+                    enabled={Boolean(
+                      hasDocument && cad?.capabilities.includes("get_viewport"),
+                    )}
+                    busy={snapshot.busy}
+                    editable={Boolean(
+                      nativeDocument?.writable &&
+                      nativeDocument.projectId === project.id &&
+                      !project.archivedAt &&
+                      config.mode !== "ask",
+                    )}
+                    canSketch={Boolean(
+                      cad?.capabilities.includes("sketch_face") &&
+                      nativeDocument?.kind !== "assembly",
+                    )}
+                    assembly={nativeDocument?.kind === "assembly"}
+                    unavailableReason={
+                      hasDocument && !cad?.capabilities.includes("get_viewport")
+                        ? "Embedded 3D viewing is currently available through the SOLIDWORKS modelling connection. The selected connection's inspection tools remain available in Model details."
+                        : undefined
+                    }
+                    clearSelection={() => api.clearGeometrySelection()}
+                    refreshKey={
+                      project.operations
+                        .filter((o) =>
+                          [
+                            "build_part",
+                            "modify_part",
+                            "sketch_face",
+                            "get_model_state",
+                            "open_project_part",
+                            "restore_checkpoint",
+                            "import_part",
+                          ].includes(o.operation),
+                        )
+                        .at(-1)?.id ?? ""
+                    }
+                    run={async (op, args = {}) => {
+                      const r = await api.runTool(op, args);
+                      if (op !== "get_viewport" && op !== "inspect_reference")
+                        setResult(r);
+                      return r;
+                    }}
+                  />
+                </Suspense>
               )}
-            </div>
-            {showModel && (
-              <Suspense
-                fallback={
-                  <div className="cad-view-placeholder">
-                    Opening the 3D workspace…
-                  </div>
-                }
-              >
-                <CadModelView
-                  key={`${project.id}:${project.binding?.sessionId}:${project.binding?.documentId}`}
-                  target={`${project.id}:${project.binding?.sessionId}:${project.binding?.documentId}`}
-                  documentId={project.binding?.documentId ?? ""}
-                  enabled={Boolean(
-                    hasDocument && cad?.capabilities.includes("get_viewport"),
-                  )}
-                  busy={snapshot.busy}
-                  editable={Boolean(
-                    nativeDocument?.writable &&
-                    nativeDocument.projectId === project.id &&
-                    !project.archivedAt &&
-                    config.mode !== "ask",
-                  )}
-                  canSketch={Boolean(
-                    cad?.capabilities.includes("sketch_face") &&
-                    nativeDocument?.kind !== "assembly",
-                  )}
-                  assembly={nativeDocument?.kind === "assembly"}
-                  unavailableReason={
-                    hasDocument && !cad?.capabilities.includes("get_viewport")
-                      ? "Embedded 3D viewing is currently available through the SOLIDWORKS modelling connection. The selected connection's inspection tools remain available in Model details."
-                      : undefined
-                  }
-                  clearSelection={() => api.clearGeometrySelection()}
-                  refreshKey={
-                    project.operations
-                      .filter((o) =>
-                        [
-                          "build_part",
-                          "modify_part",
-                          "sketch_face",
-                          "get_model_state",
-                          "open_project_part",
-                          "restore_checkpoint",
-                          "import_part",
-                        ].includes(o.operation),
-                      )
-                      .at(-1)?.id ?? ""
-                  }
-                  run={async (op, args = {}) => {
-                    const r = await api.runTool(op, args);
-                    if (op !== "get_viewport" && op !== "inspect_reference")
-                      setResult(r);
-                    return r;
-                  }}
-                />
-              </Suspense>
-            )}
-            <div className="messages">
-              {!project.messages.length ? (
-                <div className="welcome">
-                  <div className="welcome-icon">
-                    <Layers size={30} />
-                  </div>
-                  <div className="eyebrow">
-                    FROM REQUIREMENT TO NATIVE GEOMETRY
-                  </div>
-                  <h2>Let’s build something precise.</h2>
-                  <p>
-                    Connect your CAD session, describe the part, and inspect the
-                    measured result. Your CAD application remains the source of
-                    truth.
-                  </p>
-                  <div className="quick-cards">
-                    <button
-                      onClick={() =>
-                        setPrompt(
-                          createsParts
-                            ? "Create a 20 mm dice cube in a new part, with R1.5 outer edges, recessed circular pips on all six faces, small chamfers on the pip rims, and opposite sides summing to seven. Save the editable native part and check the geometry."
-                            : acceptance,
-                        )
-                      }
-                    >
-                      <Box size={19} />
-                      <strong>
-                        {createsParts
-                          ? "Make a die with recessed pips"
-                          : "Build the reference plate"}
-                      </strong>
-                      <span>
-                        {createsParts
-                          ? "Native features · rounded edges · bevelled pips"
-                          : "100 × 80 × 5 mm · 4 holes · R5 corners"}
-                      </span>
-                      <ChevronRight size={16} />
-                    </button>
-                    <button
-                      onClick={() =>
-                        setPrompt(
-                          "Inspect the bound CAD document. Report its native feature tree, actual dimensions, rebuild state, and any validation checks you cannot perform.",
-                        )
-                      }
-                    >
-                      <Layers size={19} />
-                      <strong>Inspect an existing model</strong>
-                      <span>Features, dimensions and selected geometry</span>
-                      <ChevronRight size={16} />
-                    </button>
-                  </div>
-                  <div className="setup-note">
-                    <Plug size={18} />
-                    <div>
-                      <strong>
-                        {provider?.authenticated
-                          ? "Codex sign-in detected"
-                          : "Start with a connection check"}
-                      </strong>
-                      <p>
-                        {cad?.ready
-                          ? "Select a document in the toolbar. New documents are created only by an approved modelling tool."
-                          : "Run diagnostics to check installed CAD applications and your official Codex sign-in."}
-                      </p>
+              <div className="messages">
+                {!project.messages.length ? (
+                  <div className="welcome">
+                    <div className="welcome-icon">
+                      <Layers size={30} />
+                    </div>
+                    <div className="eyebrow">
+                      FROM REQUIREMENT TO NATIVE GEOMETRY
+                    </div>
+                    <h2>Let’s build something precise.</h2>
+                    <p>
+                      Connect your CAD session, describe the part, and inspect
+                      the measured result. Your CAD application remains the
+                      source of truth.
+                    </p>
+                    <div className="quick-cards">
                       <button
-                        className="text-button"
-                        onClick={refresh}
-                        disabled={checking || snapshot.busy}
+                        onClick={() =>
+                          setPrompt(
+                            createsParts
+                              ? "Create a 20 mm dice cube in a new part, with R1.5 outer edges, recessed circular pips on all six faces, small chamfers on the pip rims, and opposite sides summing to seven. Save the editable native part and check the geometry."
+                              : acceptance,
+                          )
+                        }
                       >
-                        {checking ? "Checking…" : "Run diagnostics"}{" "}
-                        <ChevronRight size={13} />
+                        <Box size={19} />
+                        <strong>
+                          {createsParts
+                            ? "Make a die with recessed pips"
+                            : "Build the reference plate"}
+                        </strong>
+                        <span>
+                          {createsParts
+                            ? "Native features · rounded edges · bevelled pips"
+                            : "100 × 80 × 5 mm · 4 holes · R5 corners"}
+                        </span>
+                        <ChevronRight size={16} />
+                      </button>
+                      <button
+                        onClick={() =>
+                          setPrompt(
+                            "Inspect the bound CAD document. Report its native feature tree, actual dimensions, rebuild state, and any validation checks you cannot perform.",
+                          )
+                        }
+                      >
+                        <Layers size={19} />
+                        <strong>Inspect an existing model</strong>
+                        <span>Features, dimensions and selected geometry</span>
+                        <ChevronRight size={16} />
                       </button>
                     </div>
+                    <div className="setup-note">
+                      <Plug size={18} />
+                      <div>
+                        <strong>
+                          {provider?.authenticated
+                            ? "Codex sign-in detected"
+                            : "Start with a connection check"}
+                        </strong>
+                        <p>
+                          {cad?.ready
+                            ? "Select a document in the toolbar. New documents are created only by an approved modelling tool."
+                            : "Run diagnostics to check installed CAD applications and your official Codex sign-in."}
+                        </p>
+                        <button
+                          className="text-button"
+                          onClick={refresh}
+                          disabled={checking || snapshot.busy}
+                        >
+                          {checking ? "Checking…" : "Run diagnostics"}{" "}
+                          <ChevronRight size={13} />
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              ) : (
-                project.messages.map((m) => (
-                  <article key={m.id} className={`message ${m.role}`}>
-                    <div className="avatar">
-                      {m.role === "user" ? "You" : <Box size={16} />}
-                    </div>
-                    <div className="message-content">
-                      <div className="message-meta">
-                        {m.role === "user" ? "You" : "CAD Copilot"}
-                        <span>
-                          {new Date(m.createdAt).toLocaleTimeString([], {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </span>
+                ) : (
+                  project.messages.map((m) => (
+                    <article key={m.id} className={`message ${m.role}`}>
+                      <div className="avatar">
+                        {m.role === "user" ? "You" : <Box size={16} />}
                       </div>
-                      <div className="prose">
-                        {m.text ? (
-                          <Markdown
-                            skipHtml
-                            components={{
-                              img: () => null,
-                              a: ({ children }) => <span>{children}</span>,
-                            }}
-                          >
-                            {m.text}
-                          </Markdown>
-                        ) : snapshot.busy && !localWork ? (
-                          <span className="muted">Working…</span>
-                        ) : (
-                          "No response was returned."
-                        )}
+                      <div className="message-content">
+                        <div className="message-meta">
+                          {m.role === "user" ? "You" : "CAD Copilot"}
+                          <span>
+                            {new Date(m.createdAt).toLocaleTimeString([], {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        </div>
+                        <div className="prose">
+                          {m.text ? (
+                            <Markdown
+                              skipHtml
+                              components={{
+                                img: () => null,
+                                a: ({ children }) => <span>{children}</span>,
+                              }}
+                            >
+                              {m.text}
+                            </Markdown>
+                          ) : snapshot.busy && !localWork ? (
+                            <span className="muted">Working…</span>
+                          ) : (
+                            "No response was returned."
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  </article>
-                ))
-              )}
-              <div ref={end} />
-            </div>
-            {snapshot.busy && (
-              <div
-                className="working-live"
-                role="status"
-                aria-label="Task activity"
-              >
-                <span className="working-orb" aria-hidden="true" />
-                <div>
-                  <strong>
-                    {snapshot.task?.stopping
-                      ? "Stopping safely"
-                      : snapshot.approvals.length ||
-                          project.questions?.some((q) => q.status === "pending")
-                        ? "Waiting for your review"
-                        : checking
-                          ? "Checking connections"
-                          : activityLabel}
-                  </strong>
-                  <span>
-                    {localCad && "Local CAD operation · AI idle · "}
-                    {snapshot.task?.kind === "workspace" &&
-                      "Local project operation · AI idle · "}
-                    {latest?.type === "progress"
-                      ? latest.message
-                      : "Preparing the CAD request…"}
-                  </span>
-                </div>
-                <time aria-label="Task elapsed time">{elapsedText}</time>
-              </div>
-            )}
-            {pendingPlans.map((plan) => (
-              <ReviewCard
-                key={plan.id}
-                title="Review CAD plan"
-                summary={plan.summary}
-                arguments={plan.arguments}
-                stale={
-                  JSON.stringify(plan.binding) !==
-                  JSON.stringify(project.binding)
-                }
-                disabled={snapshot.busy || Boolean(project.archivedAt)}
-                onApprove={() => act(() => api.reviewPlan(plan.id, "approve"))}
-                onDecline={() => act(() => api.reviewPlan(plan.id, "decline"))}
-                onChanges={(feedback) =>
-                  act(() => api.reviewPlan(plan.id, "changes", feedback))
-                }
-              />
-            ))}
-            {(project.cadWorkflows ?? []).slice(-3).map((workflow) => (
-              <WorkflowCard
-                key={workflow.id}
-                workflow={workflow}
-                disabled={snapshot.busy || Boolean(project.archivedAt)}
-                stale={
-                  JSON.stringify(
-                    workflow.currentBinding ?? workflow.binding,
-                  ) !== JSON.stringify(project.binding)
-                }
-                review={(id, decision, feedback, expectedStage) =>
-                  act(() =>
-                    api.reviewWorkflow(id, decision, feedback, expectedStage),
-                  )
-                }
-              />
-            ))}
-            {project.recoveryRequired && (
-              <section className="approval" aria-label="Native recovery review">
-                <strong>Review interrupted native work</strong>
-                <p>{project.recoveryRequired.message}</p>
-                <p className="small muted">
-                  Select the affected project part and read its native model
-                  state in Model details. This acknowledgement permits fresh
-                  plans and never replays the interrupted operation.
-                </p>
-                <button
-                  disabled={snapshot.busy}
-                  onClick={() => act(() => api.acknowledgeRecovery())}
-                >
-                  I reviewed the model; allow new plans
-                </button>
-                {project.nativeDispatches?.some(
-                  (d) =>
-                    d.id === project.recoveryRequired?.dispatchId &&
-                    d.binding.documentId === "__new__",
-                ) && (
-                  <>
-                    <p className="small muted">
-                      If the partial part cannot be inspected here, review it in
-                      SOLIDWORKS first. Starting fresh retains that part and
-                      does not restore or replay it.
-                    </p>
-                    <button
-                      disabled={snapshot.busy}
-                      onClick={() =>
-                        act(() => api.acknowledgeRecovery("abandon-new"))
-                      }
-                    >
-                      I reviewed native CAD; start a fresh part
-                    </button>
-                  </>
+                    </article>
+                  ))
                 )}
-              </section>
-            )}
-            {(project.questions ?? [])
-              .filter(
-                (q) =>
-                  q.status === "pending" ||
-                  (q.status === "answered" && !q.resumedAt),
-              )
-              .map((q) => (
-                <QuestionCard
-                  key={q.id}
-                  question={q}
-                  answer={(value) => api.answerQuestion(q.id, value)}
-                  disabled={!!project.archivedAt || !!snapshot.task?.stopping}
+              </div>
+              {snapshot.busy && (
+                <div
+                  className="working-live"
+                  role="status"
+                  aria-label="Task activity"
+                >
+                  <span className="working-orb" aria-hidden="true" />
+                  <div>
+                    <strong>
+                      {snapshot.task?.stopping
+                        ? "Stopping safely"
+                        : snapshot.approvals.length ||
+                            project.questions?.some(
+                              (q) => q.status === "pending",
+                            )
+                          ? "Waiting for your review"
+                          : checking
+                            ? "Checking connections"
+                            : activityLabel}
+                    </strong>
+                    <span>
+                      {localCad && "Local CAD operation · AI idle · "}
+                      {snapshot.task?.kind === "workspace" &&
+                        "Local project operation · AI idle · "}
+                      {latest?.type === "progress"
+                        ? latest.message
+                        : "Preparing the CAD request…"}
+                    </span>
+                  </div>
+                  <time aria-label="Task elapsed time">{elapsedText}</time>
+                </div>
+              )}
+              {pendingPlans.map((plan) => (
+                <ReviewCard
+                  key={plan.id}
+                  title="Review CAD plan"
+                  summary={plan.summary}
+                  arguments={plan.arguments}
+                  stale={
+                    JSON.stringify(plan.binding) !==
+                    JSON.stringify(project.binding)
+                  }
+                  disabled={snapshot.busy || Boolean(project.archivedAt)}
+                  onApprove={() =>
+                    act(() => api.reviewPlan(plan.id, "approve"))
+                  }
+                  onDecline={() =>
+                    act(() => api.reviewPlan(plan.id, "decline"))
+                  }
+                  onChanges={(feedback) =>
+                    act(() => api.reviewPlan(plan.id, "changes", feedback))
+                  }
                 />
               ))}
-            {!!project.questions?.some(
-              (q) => q.status !== "pending" && q.resumedAt,
-            ) && (
-              <details className="question-history">
-                <summary>Recorded decisions</summary>
-                {project.questions
-                  .filter((q) => q.status !== "pending" && q.resumedAt)
-                  .slice(-20)
-                  .map((q) => (
-                    <div key={q.id}>
-                      <strong>{q.question}</strong>
-                      <p>{q.answer ?? q.status}</p>
-                      {q.action && (
-                        <p>
-                          {q.action.state}
-                          {q.action.error ? `: ${q.action.error}` : ""} · terms{" "}
-                          {q.action.termsSha256}
-                        </p>
-                      )}
-                      <details>
-                        <summary>Full question and source</summary>
-                        <pre className="question-details">{q.details}</pre>
-                      </details>
-                    </div>
-                  ))}
-              </details>
-            )}
-            {snapshot.approvals.map((a) => (
-              <ReviewCard
-                key={a.id}
-                title="Review CAD operation"
-                summary={a.operation.replaceAll("_", " ")}
-                arguments={a.arguments}
-                onApprove={() => act(() => api.approve(a.id, true))}
-                onDecline={() => act(() => api.approve(a.id, false))}
-                onChanges={(feedback) =>
-                  act(() => api.approve(a.id, false, feedback))
-                }
-              />
-            ))}
-            {!snapshot.busy &&
-              !pendingPlans.length &&
-              config.mode === "plan" &&
-              /(?:need(?:s)?|require(?:s)?|waiting for|awaiting)\s+(?:your\s+|an?\s+)?approval|\bapprove\b[^?\n]{0,80}\?/i.test(
-                project.messages.at(-1)?.text ?? "",
-              ) &&
-              project.messages.at(-1)?.role === "assistant" && (
-                <div className="plan-followup">
-                  <span>A concrete plan is needed before approval.</span>
+              {(project.cadWorkflows ?? []).slice(-3).map((workflow) => (
+                <WorkflowCard
+                  key={workflow.id}
+                  workflow={workflow}
+                  disabled={snapshot.busy || Boolean(project.archivedAt)}
+                  stale={
+                    JSON.stringify(
+                      workflow.currentBinding ?? workflow.binding,
+                    ) !== JSON.stringify(project.binding)
+                  }
+                  review={(id, decision, feedback, expectedStage) =>
+                    act(() =>
+                      api.reviewWorkflow(id, decision, feedback, expectedStage),
+                    )
+                  }
+                />
+              ))}
+              {project.recoveryRequired && (
+                <section
+                  className="approval"
+                  aria-label="Native recovery review"
+                >
+                  <strong>Review interrupted native work</strong>
+                  <p>{project.recoveryRequired.message}</p>
+                  <p className="small muted">
+                    Select the affected project part and read its native model
+                    state in Model details. This acknowledgement permits fresh
+                    plans and never replays the interrupted operation.
+                  </p>
                   <button
-                    disabled={!project.cloudAllowed || !provider?.authenticated}
-                    onClick={() =>
-                      act(() =>
-                        api.send(
-                          "Turn your proposed design into a concrete CAD plan using propose_cad_plan. Do not start modelling; show the application review buttons.",
-                        ),
-                      )
-                    }
+                    disabled={snapshot.busy}
+                    onClick={() => act(() => api.acknowledgeRecovery())}
                   >
-                    Prepare reviewable plan
+                    I reviewed the model; allow new plans
+                  </button>
+                  {project.nativeDispatches?.some(
+                    (d) =>
+                      d.id === project.recoveryRequired?.dispatchId &&
+                      d.binding.documentId === "__new__",
+                  ) && (
+                    <>
+                      <p className="small muted">
+                        If the partial part cannot be inspected here, review it
+                        in SOLIDWORKS first. Starting fresh retains that part
+                        and does not restore or replay it.
+                      </p>
+                      <button
+                        disabled={snapshot.busy}
+                        onClick={() =>
+                          act(() => api.acknowledgeRecovery("abandon-new"))
+                        }
+                      >
+                        I reviewed native CAD; start a fresh part
+                      </button>
+                    </>
+                  )}
+                </section>
+              )}
+              {(project.questions ?? [])
+                .filter(
+                  (q) =>
+                    q.status === "pending" ||
+                    (q.status === "answered" && !q.resumedAt),
+                )
+                .map((q) => (
+                  <QuestionCard
+                    key={q.id}
+                    question={q}
+                    answer={(value) => api.answerQuestion(q.id, value)}
+                    disabled={!!project.archivedAt || !!snapshot.task?.stopping}
+                  />
+                ))}
+              {!!project.questions?.some(
+                (q) => q.status !== "pending" && q.resumedAt,
+              ) && (
+                <details className="question-history">
+                  <summary>Recorded decisions</summary>
+                  {project.questions
+                    .filter((q) => q.status !== "pending" && q.resumedAt)
+                    .slice(-20)
+                    .map((q) => (
+                      <div key={q.id}>
+                        <strong>{q.question}</strong>
+                        <p>{q.answer ?? q.status}</p>
+                        {q.action && (
+                          <p>
+                            {q.action.state}
+                            {q.action.error ? `: ${q.action.error}` : ""} ·
+                            terms {q.action.termsSha256}
+                          </p>
+                        )}
+                        <details>
+                          <summary>Full question and source</summary>
+                          <pre className="question-details">{q.details}</pre>
+                        </details>
+                      </div>
+                    ))}
+                </details>
+              )}
+              {snapshot.approvals.map((a) => (
+                <ReviewCard
+                  key={a.id}
+                  title="Review CAD operation"
+                  summary={a.operation.replaceAll("_", " ")}
+                  arguments={a.arguments}
+                  onApprove={() => act(() => api.approve(a.id, true))}
+                  onDecline={() => act(() => api.approve(a.id, false))}
+                  onChanges={(feedback) =>
+                    act(() => api.approve(a.id, false, feedback))
+                  }
+                />
+              ))}
+              {!snapshot.busy &&
+                !pendingPlans.length &&
+                config.mode === "plan" &&
+                /(?:need(?:s)?|require(?:s)?|waiting for|awaiting)\s+(?:your\s+|an?\s+)?approval|\bapprove\b[^?\n]{0,80}\?/i.test(
+                  project.messages.at(-1)?.text ?? "",
+                ) &&
+                project.messages.at(-1)?.role === "assistant" && (
+                  <div className="plan-followup">
+                    <span>A concrete plan is needed before approval.</span>
+                    <button
+                      disabled={
+                        !project.cloudAllowed || !provider?.authenticated
+                      }
+                      onClick={() =>
+                        act(() =>
+                          api.send(
+                            "Turn your proposed design into a concrete CAD plan using propose_cad_plan. Do not start modelling; show the application review buttons.",
+                          ),
+                        )
+                      }
+                    >
+                      Prepare reviewable plan
+                    </button>
+                  </div>
+                )}
+              {error && (
+                <div className="error" role="alert">
+                  <AlertTriangle size={16} />
+                  <span>{error}</span>
+                  <button
+                    aria-label="Dismiss error"
+                    onClick={() => setError("")}
+                  >
+                    ×
                   </button>
                 </div>
               )}
-            {error && (
-              <div className="error" role="alert">
-                <AlertTriangle size={16} />
-                <span>{error}</span>
-                <button aria-label="Dismiss error" onClick={() => setError("")}>
-                  ×
-                </button>
-              </div>
-            )}
-            {targetMismatch && (
-              <div className="target-mismatch" role="alert">
-                <span>
-                  Your request names SOLIDWORKS. This project currently targets
-                  FreeCAD.
-                </span>
-                <button
-                  disabled={snapshot.busy || !solidworks}
-                  onClick={() => solidworks && chooseCad(solidworks.id)}
-                >
-                  Select SOLIDWORKS for this request
-                </button>
-              </div>
-            )}
+              {targetMismatch && (
+                <div className="target-mismatch" role="alert">
+                  <span>
+                    Your request names SOLIDWORKS. This project currently
+                    targets FreeCAD.
+                  </span>
+                  <button
+                    disabled={snapshot.busy || !solidworks}
+                    onClick={() => solidworks && chooseCad(solidworks.id)}
+                  >
+                    Select SOLIDWORKS for this request
+                  </button>
+                </div>
+              )}
+            </div>
             <div className="composer-wrap">
               <div className="privacy">
                 <label>
@@ -1264,6 +1303,7 @@ function App() {
               </div>
               <div className="composer">
                 <textarea
+                  ref={promptInput}
                   disabled={Boolean(project.archivedAt)}
                   aria-label="Engineering instruction"
                   placeholder="Describe a part, ask about geometry, or refine a dimension…"
@@ -1318,6 +1358,36 @@ function App() {
                       </select>
                     ) : null}
                   </div>
+                  <button
+                    className="voice-typing"
+                    aria-label="Dictate with Windows voice typing"
+                    title="Windows voice typing (Win+H). Windows processes speech online. Dictated text stays in your draft."
+                    disabled={
+                      voiceOpening ||
+                      Boolean(project.archivedAt) ||
+                      snapshot.diagnostics.platform !== "win32"
+                    }
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={async () => {
+                      promptInput.current?.focus({ preventScroll: true });
+                      setVoiceOpening(true);
+                      try {
+                        await api.openWindowsVoiceTyping();
+                        setVoiceHint(
+                          "Use the Windows voice typing panel to start/stop. Speech is processed by Windows online; review your draft before sending.",
+                        );
+                      } catch {
+                        setVoiceHint(
+                          "Windows voice typing could not be opened. Keep this window focused, release modifier keys, or click the prompt and press Win+H.",
+                        );
+                      } finally {
+                        setVoiceOpening(false);
+                      }
+                    }}
+                  >
+                    <Mic size={15} />{" "}
+                    <span>{voiceOpening ? "Opening…" : "Dictate"}</span>
+                  </button>
                   {snapshot.busy ? (
                     <button
                       className="send stop"
@@ -1339,6 +1409,11 @@ function App() {
                   )}
                 </div>
               </div>
+              {voiceHint && (
+                <p className="voice-hint" role="status">
+                  {voiceHint}
+                </p>
+              )}
               <div
                 className={`prompt-readiness ${blocker ? "blocked" : "ready"}`}
                 role="status"

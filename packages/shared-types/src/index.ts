@@ -437,6 +437,7 @@ export type AppEvent =
   | { type: "progress"; message: string; timestamp: string; taskId?: string }
   | { type: "error"; message: string };
 export interface DesktopApi {
+  openWindowsVoiceTyping(): Promise<void>;
   acknowledgeRecovery(mode?: "inspected" | "abandon-new"): Promise<void>;
   importWorkbook(): Promise<ToolResult>;
   answerQuestion(id: string, answer: string): Promise<void>;

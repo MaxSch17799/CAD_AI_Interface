@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopApi, AppEvent } from "../../../packages/shared-types/src";
 const api: DesktopApi = {
+  openWindowsVoiceTyping: () => ipcRenderer.invoke("input:voice-typing"),
   acknowledgeRecovery: (mode) =>
     ipcRenderer.invoke("cad:acknowledge-recovery", mode),
   importWorkbook: () => ipcRenderer.invoke("project:import-workbook"),

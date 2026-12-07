@@ -79,7 +79,7 @@ export class Controller {
     sessions: [],
     providers: [],
     platform: process.platform,
-    appVersion: "0.9.0",
+    appVersion: "0.9.1",
     python: "Not probed; FreeCAD uses its own embedded Python.",
     timestamp: "",
   };

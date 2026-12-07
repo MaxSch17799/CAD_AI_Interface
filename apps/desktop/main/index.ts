@@ -20,6 +20,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { Controller } from "./controller";
 import { launchCad } from "./cad-launcher";
+import { WindowsVoiceTyping } from "./windows-voice-typing";
 import { operationSchemas } from "../../../packages/core/src/tools";
 import type {
   AppSettings,
@@ -52,6 +53,9 @@ const settingsSchema = z
   .strict();
 async function start() {
   const directory = join(app.getPath("userData"), "workspace");
+  const voiceTyping = new WindowsVoiceTyping(
+    join(resources, "windows", "voice-typing.ps1"),
+  );
   mkdirSync(directory, { recursive: true });
   const secretPath = join(app.getPath("userData"), "bridge-secret.bin");
   let token: string;
@@ -154,6 +158,18 @@ async function start() {
   );
   handle("cad:clear-selection", () => controller.clearGeometrySelection());
   handle("app:diagnose", () => controller.diagnose());
+  handle("input:voice-typing", () => {
+    const snapshot = controller.snapshot();
+    if (
+      snapshot.projects.find((p) => p.id === snapshot.activeProjectId)
+        ?.archivedAt
+    )
+      throw new Error("Restore this project before dictating a prompt.");
+    return voiceTyping.open(
+      window.getNativeWindowHandle().readUInt32LE(0),
+      () => window.isFocused() && window.webContents.isFocused(),
+    );
+  });
   handle("cad:launch", (program) => {
     if (controller.snapshot().busy)
       throw new Error("Wait for the current task before launching CAD.");
