@@ -57,6 +57,17 @@ try {
   await expect(
     page.getByRole("button", { name: "Dimensions", exact: true }),
   ).toBeEnabled({ timeout: 150000 });
+  await expect
+    .poll(
+      async () =>
+        (await page.locator(".cad-canvas-host[data-triangles]").count()) > 0 ||
+        (await page
+          .getByText(/full 3D preview exceeded/)
+          .first()
+          .isVisible()),
+      { timeout: 30000 },
+    )
+    .toBe(true);
   const nativePreviewAvailable =
     (await page.locator(".cad-canvas-host[data-triangles]").count()) > 0;
   if (!nativePreviewAvailable)

@@ -8,6 +8,7 @@ import type {
   CadSession,
   ToolRequest,
   ToolResult,
+  Operation,
 } from "../../shared-types/src";
 
 const supported = new Set([
@@ -45,6 +46,11 @@ class WorkerFailure extends Error {
 /** A single STA worker owns typed COM references and document lifetime IDs. */
 export class SolidworksAdapter implements CadAdapter {
   id = "solidworks" as const;
+  availableOperations(): Operation[] {
+    return existsSync(this.runtimePython)
+      ? ([...supported] as Operation[])
+      : ["list_documents", "get_model_state", "get_selection"];
+  }
   private child?: ChildProcessWithoutNullStreams;
   private buffer = "";
   private sequence = 0;
@@ -178,6 +184,7 @@ export class SolidworksAdapter implements CadAdapter {
           ? 900_000
           : [
                 "get_viewport",
+                "get_model_state",
                 "inspect_geometry",
                 "validate_model",
                 "get_assembly_structure",

@@ -31,6 +31,8 @@ try {
   }));
   if (secure.node !== "undefined" || secure.bridge !== "function")
     throw new Error("Renderer security boundary failed.");
+  // Startup diagnostics share the task lock; wait for admission before changing settings.
+  await page.evaluate(() => window.cadCopilot.diagnose());
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Light", exact: true }).click();
   await page.getByRole("button", { name: "Done", exact: true }).click();

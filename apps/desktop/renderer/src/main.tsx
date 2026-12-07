@@ -45,6 +45,8 @@ const CadModelView = lazy(() =>
 );
 import { AssemblyStructure } from "./AssemblyStructure";
 import { ReferenceLibrary } from "./ReferenceLibrary";
+import { Workbench } from "./Workbench";
+import { QuestionCard } from "./QuestionCard";
 import { promptBlocker } from "../../../../packages/core/src/prompt-readiness";
 import { useProjectDraft } from "./useProjectDraft";
 declare global {
@@ -268,9 +270,9 @@ function App() {
   const [modelFocus, setModelFocus] = useState(false);
   const [settings, setSettings] = useState(false);
   const [result, setResult] = useState<ToolResult>();
-  const [tab, setTab] = useState<"inspector" | "diagnostics" | "references">(
-    "inspector",
-  );
+  const [tab, setTab] = useState<
+    "inspector" | "diagnostics" | "references" | "workbench"
+  >("inspector");
   const [launchStatus, setLaunchStatus] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [projectDialog, setProjectDialog] = useState<{
@@ -471,6 +473,7 @@ function App() {
       )
     : 0;
   const localCad = snapshot.task?.kind === "cad";
+  const localWork = localCad || snapshot.task?.kind === "workspace";
   const activityLabel = snapshot.task?.label ?? "Working";
   const elapsedText = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
   const update = (s: Partial<AppSettings>) =>
@@ -1022,7 +1025,7 @@ function App() {
                           >
                             {m.text}
                           </Markdown>
-                        ) : snapshot.busy && !localCad ? (
+                        ) : snapshot.busy && !localWork ? (
                           <span className="muted">Working…</span>
                         ) : (
                           "No response was returned."
@@ -1045,7 +1048,8 @@ function App() {
                   <strong>
                     {snapshot.task?.stopping
                       ? "Stopping safely"
-                      : snapshot.approvals.length
+                      : snapshot.approvals.length ||
+                          project.questions?.some((q) => q.status === "pending")
                         ? "Waiting for your review"
                         : checking
                           ? "Checking connections"
@@ -1053,6 +1057,8 @@ function App() {
                   </strong>
                   <span>
                     {localCad && "Local CAD operation · AI idle · "}
+                    {snapshot.task?.kind === "workspace" &&
+                      "Local project operation · AI idle · "}
                     {latest?.type === "progress"
                       ? latest.message
                       : "Preparing the CAD request…"}
@@ -1079,6 +1085,85 @@ function App() {
                 }
               />
             ))}
+            {project.recoveryRequired && (
+              <section className="approval" aria-label="Native recovery review">
+                <strong>Review interrupted native work</strong>
+                <p>{project.recoveryRequired.message}</p>
+                <p className="small muted">
+                  Select the affected project part and read its native model
+                  state in Model details. This acknowledgement permits fresh
+                  plans and never replays the interrupted operation.
+                </p>
+                <button
+                  disabled={snapshot.busy}
+                  onClick={() => act(() => api.acknowledgeRecovery())}
+                >
+                  I reviewed the model; allow new plans
+                </button>
+                {project.nativeDispatches?.some(
+                  (d) =>
+                    d.id === project.recoveryRequired?.dispatchId &&
+                    d.binding.documentId === "__new__",
+                ) && (
+                  <>
+                    <p className="small muted">
+                      If the partial part cannot be inspected here, review it in
+                      SOLIDWORKS first. Starting fresh retains that part and
+                      does not restore or replay it.
+                    </p>
+                    <button
+                      disabled={snapshot.busy}
+                      onClick={() =>
+                        act(() => api.acknowledgeRecovery("abandon-new"))
+                      }
+                    >
+                      I reviewed native CAD; start a fresh part
+                    </button>
+                  </>
+                )}
+              </section>
+            )}
+            {(project.questions ?? [])
+              .filter(
+                (q) =>
+                  q.status === "pending" ||
+                  (q.status === "answered" && !q.resumedAt),
+              )
+              .map((q) => (
+                <QuestionCard
+                  key={q.id}
+                  question={q}
+                  answer={(value) => api.answerQuestion(q.id, value)}
+                  disabled={!!project.archivedAt || !!snapshot.task?.stopping}
+                />
+              ))}
+            {!!project.questions?.some(
+              (q) => q.status !== "pending" && q.resumedAt,
+            ) && (
+              <details className="question-history">
+                <summary>Recorded decisions</summary>
+                {project.questions
+                  .filter((q) => q.status !== "pending" && q.resumedAt)
+                  .slice(-20)
+                  .map((q) => (
+                    <div key={q.id}>
+                      <strong>{q.question}</strong>
+                      <p>{q.answer ?? q.status}</p>
+                      {q.action && (
+                        <p>
+                          {q.action.state}
+                          {q.action.error ? `: ${q.action.error}` : ""} · terms{" "}
+                          {q.action.termsSha256}
+                        </p>
+                      )}
+                      <details>
+                        <summary>Full question and source</summary>
+                        <pre className="question-details">{q.details}</pre>
+                      </details>
+                    </div>
+                  ))}
+              </details>
+            )}
             {snapshot.approvals.map((a) => (
               <ReviewCard
                 key={a.id}
@@ -1283,6 +1368,12 @@ function App() {
             <aside className="inspector">
               <div className="tabs">
                 <button
+                  className={tab === "workbench" ? "active" : ""}
+                  onClick={() => setTab("workbench")}
+                >
+                  Workbench
+                </button>
+                <button
                   className={tab === "inspector" ? "active" : ""}
                   onClick={() => setTab("inspector")}
                 >
@@ -1301,7 +1392,15 @@ function App() {
                   Connections
                 </button>
               </div>
-              {tab === "references" ? (
+              {tab === "workbench" ? (
+                <Workbench
+                  key={project.id}
+                  api={api}
+                  projectId={project.id}
+                  busy={snapshot.busy}
+                  archived={!!project.archivedAt}
+                />
+              ) : tab === "references" ? (
                 <ReferenceLibrary
                   key={project.id}
                   api={api}
@@ -1414,6 +1513,17 @@ function App() {
                     >
                       <Layers size={15} /> Refresh model
                     </button>
+                    {cad?.program === "solidworks" &&
+                      nativeDocument?.kind !== "assembly" && (
+                        <button
+                          disabled={!hasDocument || snapshot.busy}
+                          onClick={() =>
+                            tool("inspect_geometry", { kind: "bodies" })
+                          }
+                        >
+                          Read solid bodies
+                        </button>
+                      )}
                     <button
                       disabled={
                         !hasDocument ||
@@ -1703,6 +1813,16 @@ function App() {
                   <h3>
                     Observable activity <Terminal size={13} />
                   </h3>
+                  {project.usage && (
+                    <p className="small muted">
+                      Latest turn: {project.usage.total.toLocaleString()} tokens
+                      · input {project.usage.input.toLocaleString()} (
+                      {project.usage.cachedInput.toLocaleString()} cached) ·
+                      output {project.usage.output.toLocaleString()} (
+                      {project.usage.reasoningOutput.toLocaleString()}{" "}
+                      reasoning)
+                    </p>
+                  )}
                   <div
                     className={`activity-current ${snapshot.busy ? "active" : ""}`}
                   >
@@ -1842,67 +1962,74 @@ function App() {
               Preferences are local. AI providers and CAD sessions connect
               independently.
             </Dialog.Description>
-            <label>
-              Permission mode
-              <select
-                value={config.mode}
-                onChange={(e) =>
-                  update({ mode: e.target.value as AppSettings["mode"] })
-                }
-              >
-                <option value="ask">Ask only — inspection</option>
-                <option value="plan">Plan first — approve each write</option>
-                <option value="automatic">
-                  Automatic — allow structured CAD operations
-                </option>
-                <option value="advanced">
-                  Advanced — approved structured tools only
-                </option>
-              </select>
-            </label>
-            <p className="muted small">
-              Custom Python execution is not exposed. Automatic mode allows
-              native changes and new exports in the configured folder. Started
-              CAD operations finish before cancellation takes effect.
-            </p>
-            <label>
-              Codex executable
-              <input
-                defaultValue={config.codexPath}
-                onBlur={(e) => update({ codexPath: e.target.value })}
-              />
-            </label>
-            <p className="muted small">
-              Keep <code>codex</code> for automatic discovery of an installed
-              native CLI or official OpenAI VS Code extension. An explicit path
-              overrides discovery.
-            </p>
-            <label>
-              FreeCAD bridge origin
-              <input
-                defaultValue={config.freecadUrl}
-                onBlur={(e) => update({ freecadUrl: e.target.value })}
-              />
-            </label>
-            <label>
-              Bridge token (blank keeps current)
-              <input
-                type="password"
-                autoComplete="off"
-                onBlur={(e) => {
-                  if (e.target.value)
-                    void update({ freecadToken: e.target.value });
-                }}
-              />
-            </label>
-            <div className="appearance">
-              <button onClick={() => update({ theme: "dark" })}>
-                <Moon size={16} /> Dark
-              </button>
-              <button onClick={() => update({ theme: "light" })}>
-                <Sun size={16} /> Light
-              </button>
-            </div>
+            {snapshot.busy && (
+              <p className="muted small">
+                Settings unlock when the current task finishes.
+              </p>
+            )}
+            <fieldset className="settings-fields" disabled={snapshot.busy}>
+              <label>
+                Permission mode
+                <select
+                  value={config.mode}
+                  onChange={(e) =>
+                    update({ mode: e.target.value as AppSettings["mode"] })
+                  }
+                >
+                  <option value="ask">Ask only — inspection</option>
+                  <option value="plan">Plan first — approve each write</option>
+                  <option value="automatic">
+                    Automatic — allow structured CAD operations
+                  </option>
+                  <option value="advanced">
+                    Advanced — approved structured tools only
+                  </option>
+                </select>
+              </label>
+              <p className="muted small">
+                Custom Python execution is not exposed. Automatic mode allows
+                native changes and new exports in the configured folder. Started
+                CAD operations finish before cancellation takes effect.
+              </p>
+              <label>
+                Codex executable
+                <input
+                  defaultValue={config.codexPath}
+                  onBlur={(e) => update({ codexPath: e.target.value })}
+                />
+              </label>
+              <p className="muted small">
+                Keep <code>codex</code> for automatic discovery of an installed
+                native CLI or official OpenAI VS Code extension. An explicit
+                path overrides discovery.
+              </p>
+              <label>
+                FreeCAD bridge origin
+                <input
+                  defaultValue={config.freecadUrl}
+                  onBlur={(e) => update({ freecadUrl: e.target.value })}
+                />
+              </label>
+              <label>
+                Bridge token (blank keeps current)
+                <input
+                  type="password"
+                  autoComplete="off"
+                  onBlur={(e) => {
+                    if (e.target.value)
+                      void update({ freecadToken: e.target.value });
+                  }}
+                />
+              </label>
+              <div className="appearance">
+                <button onClick={() => update({ theme: "dark" })}>
+                  <Moon size={16} /> Dark
+                </button>
+                <button onClick={() => update({ theme: "light" })}>
+                  <Sun size={16} /> Light
+                </button>
+              </div>
+            </fieldset>
             <p className="muted small">
               SOLIDWORKS supports native part modelling, embedded 3D viewing and
               planar face sketches. Assembly viewing is read-only. Voice and

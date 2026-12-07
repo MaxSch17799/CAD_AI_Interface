@@ -6,10 +6,24 @@ import type {
   CadSession,
   ToolRequest,
   ToolResult,
+  Operation,
 } from "../../shared-types/src";
 const execFileAsync = promisify(execFile);
 export class FreecadAdapter implements CadAdapter {
   id = "freecad" as const;
+  availableOperations(): Operation[] {
+    return [
+      "list_documents",
+      "get_model_state",
+      "get_selection",
+      "create_mounting_plate",
+      "set_plate_length",
+      "validate_plate",
+      "export_step",
+      "create_checkpoint",
+      "restore_checkpoint",
+    ];
+  }
   constructor(private options: { url: string; token: string }) {
     const u = new URL(options.url);
     if (

@@ -67,6 +67,193 @@ const request = {
 };
 beforeEach(() => vi.clearAllMocks());
 describe("Codex protocol with a fake process", () => {
+  it("reuses a repeated native question without displaying or answering it twice", async () => {
+    let responses = 0;
+    const f = fakeServer((m, s) => {
+      if (m.method === "turn/start") {
+        s({ id: m.id, result: { turn: { id: "turn1" } } });
+        for (const id of [910, 911])
+          s({
+            id,
+            method: "tool/requestUserInput",
+            params: {
+              threadId: "thread1",
+              turnId: "turn1",
+              itemId: "same-question",
+              questions: [
+                {
+                  id: "choice",
+                  question: "Which?",
+                  options: [
+                    { label: "A", description: "First" },
+                    { label: "B", description: "Second" },
+                  ],
+                },
+              ],
+            },
+          });
+      }
+      if ([910, 911].includes(m.id) && m.result && ++responses === 2)
+        s({
+          method: "turn/completed",
+          params: {
+            threadId: "thread1",
+            turn: { id: "turn1", status: "completed" },
+          },
+        });
+    });
+    const tool = vi.fn(async () => ({ ok: true, data: { answer: "A" } }));
+    await new CodexProvider().run(
+      {
+        ...request,
+        tools: [
+          ...request.tools,
+          {
+            name: "request_decision",
+            description: "Question",
+            inputSchema: { type: "object" },
+          },
+        ],
+      },
+      () => {},
+      tool,
+    );
+    expect(tool).toHaveBeenCalledTimes(1);
+    expect(f.messages.find((m) => m.id === 910)?.result).toEqual(
+      f.messages.find((m) => m.id === 911)?.result,
+    );
+  });
+  it("reuses a duplicate dynamic-call result and rejects changed arguments without executing twice", async () => {
+    let responses = 0;
+    const f = fakeServer((m, s) => {
+      if (m.method === "turn/start") {
+        s({ id: m.id, result: { turn: { id: "turn1" } } });
+        for (const [id, args] of [
+          [901, { a: 1, b: 2 }],
+          [902, '{"b":2,"a":1}'],
+          [903, { a: 99 }],
+        ])
+          s({
+            id,
+            method: "item/tool/call",
+            params: {
+              threadId: "thread1",
+              turnId: "turn1",
+              callId: "same",
+              tool: "get_model_state",
+              arguments: args,
+            },
+          });
+      }
+      if ([901, 902, 903].includes(m.id) && m.result && ++responses === 3)
+        s({
+          method: "turn/completed",
+          params: {
+            threadId: "thread1",
+            turn: { id: "turn1", status: "completed" },
+          },
+        });
+    });
+    const tool = vi.fn(async () => ({ ok: true, data: { fixture: true } }));
+    await new CodexProvider().run(request, () => {}, tool);
+    expect(tool).toHaveBeenCalledTimes(1);
+    expect(f.messages.find((m) => m.id === 901)?.result).toEqual(
+      f.messages.find((m) => m.id === 902)?.result,
+    );
+    expect(f.messages.find((m) => m.id === 903)?.result.success).toBe(false);
+  });
+  it("maps structured questions to the host decision service and replaces usage snapshots", async () => {
+    const events: any[] = [];
+    const f = fakeServer((m, s) => {
+      if (m.method === "turn/start") {
+        s({ id: m.id, result: { turn: { id: "turn1" } } });
+        s({
+          method: "thread/tokenUsage/updated",
+          params: {
+            threadId: "thread1",
+            turnId: "old",
+            tokenUsage: { last: { totalTokens: 999 } },
+          },
+        });
+        for (const total of [10, 20, 20])
+          s({
+            method: "thread/tokenUsage/updated",
+            params: {
+              threadId: "thread1",
+              turnId: "turn1",
+              tokenUsage: {
+                last: {
+                  totalTokens: total,
+                  inputTokens: 12,
+                  cachedInputTokens: 4,
+                  outputTokens: 8,
+                  reasoningOutputTokens: 3,
+                },
+              },
+            },
+          });
+        s({
+          id: 904,
+          method: "tool/requestUserInput",
+          params: {
+            threadId: "thread1",
+            turnId: "turn1",
+            itemId: "question",
+            questions: [
+              {
+                id: "variant",
+                question: "Which variant?",
+                isOther: true,
+                isSecret: false,
+                options: [
+                  { label: "A", description: "First" },
+                  { label: "B", description: "Second" },
+                ],
+              },
+            ],
+          },
+        });
+      }
+      if (m.id === 904 && m.result)
+        s({
+          method: "turn/completed",
+          params: {
+            threadId: "thread1",
+            turn: { id: "turn1", status: "completed" },
+          },
+        });
+    });
+    const tool = vi.fn(async () => ({ ok: true, data: { answer: "B" } }));
+    await new CodexProvider().run(
+      {
+        ...request,
+        tools: [
+          ...request.tools,
+          {
+            name: "request_decision",
+            description: "Host question",
+            inputSchema: { type: "object" },
+          },
+        ],
+      },
+      (e) => events.push(e),
+      tool,
+    );
+    expect(tool).toHaveBeenCalledWith(
+      "request_decision",
+      expect.objectContaining({
+        question: "Which variant?",
+        options: ["A", "B"],
+      }),
+    );
+    expect(f.messages.find((m) => m.id === 904)?.result).toEqual({
+      answers: { variant: { answers: ["B"] } },
+    });
+    expect(events.filter((e) => e.type === "usage").at(-1).tokens.total).toBe(
+      20,
+    );
+    expect(events.some((e) => e.tokens?.total === 999)).toBe(false);
+  });
   it("does not consume the provider idle budget while an accepted CAD tool is running", async () => {
     vi.useFakeTimers();
     let release!: () => void;

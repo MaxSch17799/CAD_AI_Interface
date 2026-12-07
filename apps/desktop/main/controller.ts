@@ -29,6 +29,23 @@ import { FreecadAdapter } from "../../../packages/cad-adapters/src/freecad";
 import { SolidworksAdapter } from "../../../packages/cad-adapters/src/solidworks";
 import { CodexProvider } from "../../../packages/ai-providers/src/codex";
 import { promptBlocker } from "../../../packages/core/src/prompt-readiness";
+import { ProjectWorkspace, digest } from "./project-workspace";
+import {
+  workbenchTools,
+  isWorkbenchTool,
+  executeWorkbench,
+  questionInput,
+  parseWorkbenchArgs,
+} from "./workbench";
+import { CadLifecycle, defaultCad } from "./cad-lifecycle";
+import { launchCad } from "./cad-launcher";
+import {
+  inspectDownloadAgreement,
+  type DownloadAction,
+} from "./download-agreement";
+import { fetchPublic } from "./reference-network";
+import type { ProjectQuestion } from "../../../packages/shared-types/src";
+import { importWorkbook } from "./engineering-tables";
 import {
   ReferenceLibrary,
   referenceTools,
@@ -55,13 +72,17 @@ export class Controller {
     sessions: [],
     providers: [],
     platform: process.platform,
-    appVersion: "0.7.1",
+    appVersion: "0.8.0",
     python: "Not probed; FreeCAD uses its own embedded Python.",
     timestamp: "",
   };
   private provider: AiProvider;
   private adapters: CadAdapter[];
   private broker: ToolBroker;
+  private lifecycle: CadLifecycle;
+  private questionWaiters = new Map<string, (answer: string) => void>();
+  private preserveQuestionsOnStop = false;
+  private diagnosticsRun?: Promise<AppSnapshot>;
   private events: AppEvent[] = [];
   private busy = false;
   private task?: AppSnapshot["task"];
@@ -90,6 +111,43 @@ export class Controller {
       ...settings,
     };
     this.projects = this.store.list();
+    for (const project of this.projects) {
+      new ProjectWorkspace(directory, project.id);
+      let recovered = false;
+      for (const dispatch of project.nativeDispatches ?? [])
+        if (dispatch.state === "dispatched") {
+          dispatch.state = "unknown";
+          project.recoveryRequired = {
+            dispatchId: dispatch.id,
+            since: dispatch.startedAt,
+            modelId: dispatch.modelId,
+            message:
+              "The application closed after a native write was dispatched. Its outcome is unknown. Inspect the native model before allowing new plans; no operation was replayed.",
+          };
+          recovered = true;
+        }
+      for (const plan of project.cadPlans ?? [])
+        if (plan.status === "executing") {
+          plan.status = "failed";
+          plan.result = {
+            ok: false,
+            error: {
+              code: "OUTCOME_UNKNOWN",
+              message:
+                "Native plan interrupted by application shutdown. Inspect the model; do not replay this plan.",
+            },
+          };
+          recovered = true;
+        }
+      for (const q of project.questions ?? [])
+        if (q.action?.state === "dispatched") {
+          q.action.state = "failed";
+          q.action.error =
+            "Download interrupted after dispatch. No automatic replay occurred; request a fresh agreement to retry.";
+          recovered = true;
+        }
+      if (recovered) this.store.save(project);
+    }
     if (!this.projects.length)
       this.projects.push(this.newProject("Untitled engineering project"));
     const active = this.projects.find((p) => !p.archivedAt);
@@ -114,14 +172,68 @@ export class Controller {
         (message) => this.progress(message),
       ),
     ];
+    this.lifecycle = new CadLifecycle(
+      async (program) => {
+        const adapter = this.adapters.find((a) => a.id === program);
+        if (!adapter) throw new Error("CAD adapter unavailable.");
+        return adapter.probe();
+      },
+      launchCad,
+      (message) => this.progress(message),
+    );
     this.broker = new ToolBroker({
       adapters: this.adapters,
       getSessions: () => this.diagnostics.sessions,
       approve: (a, s) => this.requestApproval(a, s),
+      beforeDispatch: (entry, args) => {
+        if (!writeOperations.has(entry.operation)) return;
+        const p =
+          this.projects.find((p) => p.id === this.taskProjectId) ??
+          this.project();
+        const modelId = this.diagnostics.sessions
+          .find((s) => s.id === entry.binding.sessionId)
+          ?.documents.find((d) => d.id === entry.binding.documentId)?.modelId;
+        p.nativeDispatches = [
+          ...(p.nativeDispatches ?? [])
+            .filter((d) => d.state !== "settled")
+            .slice(-99),
+          ...(p.nativeDispatches ?? [])
+            .filter((d) => d.state === "settled")
+            .slice(-50),
+          {
+            id: entry.id,
+            taskId: entry.taskId,
+            operation: entry.operation,
+            binding: entry.binding,
+            startedAt: entry.startedAt,
+            argumentsSha256: digest(JSON.stringify(args)),
+            state: "dispatched",
+            modelId,
+          },
+        ];
+        this.store.save(p);
+      },
       log: (entry) => {
         const project =
           this.projects.find((p) => p.id === this.taskProjectId) ??
           this.project();
+        const dispatch = project.nativeDispatches?.find(
+          (d) => d.id === entry.id,
+        );
+        if (dispatch) {
+          dispatch.state =
+            entry.result.error?.code === "OUTCOME_UNKNOWN"
+              ? "unknown"
+              : "settled";
+          if (dispatch.state === "unknown")
+            project.recoveryRequired = {
+              dispatchId: dispatch.id,
+              since: dispatch.startedAt,
+              modelId: dispatch.modelId,
+              message:
+                "A native write lost its outcome. Inspect the project-owned model before allowing new plans. This operation will not be replayed.",
+            };
+        }
         if (entry.operation === "inspect_reference")
           this.viewportSelection = entry.result.ok
             ? {
@@ -235,6 +347,8 @@ export class Controller {
       if (document && data.projectId) document.projectId = data.projectId;
       if (document && data.path) document.path = data.path;
       if (document && data.modelId) document.modelId = data.modelId;
+      if (data.modelId && data.writable && data.projectId === project.id)
+        project.targetModelId = data.modelId;
       if (document && data.assetId) document.assetId = data.assetId;
     }
   }
@@ -251,6 +365,7 @@ export class Controller {
       operations: [],
       cloudAllowed: false,
     };
+    new ProjectWorkspace(this.directory, p.id);
     this.store.save(p);
     return p;
   }
@@ -285,6 +400,402 @@ export class Controller {
       );
     return new ReferenceLibrary(this.directory, projectId);
   }
+  async workbench(name: string, args: Record<string, unknown>) {
+    const p = this.project();
+    if (this.busy || p.archivedAt)
+      throw new Error(
+        "Wait for the task to finish and restore this project before editing the workbench.",
+      );
+    const execute = (signal?: AbortSignal) =>
+      ["inspect_archive", "extract_archive"].includes(name)
+        ? new ReferenceLibrary(this.directory, p.id).execute(name, args, signal)
+        : executeWorkbench(
+            new ProjectWorkspace(this.directory, p.id),
+            name,
+            args,
+            signal,
+          );
+    if (["list_project_documents", "read_project_document"].includes(name))
+      return execute();
+    return this.localWorkspace(name.replaceAll("_", " "), execute);
+  }
+  async acknowledgeRecovery(mode: "inspected" | "abandon-new" = "inspected") {
+    if (this.busy)
+      throw new Error("Wait for the current task before reviewing recovery.");
+    const p = this.project(),
+      recovery = p.recoveryRequired;
+    if (p.archivedAt)
+      throw new Error("Restore the project before reviewing recovery.");
+    if (!recovery) throw new Error("No native recovery review is pending.");
+    const finishReview = (
+      resolution: "inspected" | "abandoned-new",
+      sessionId: string,
+    ) => {
+      const dispatch = p.nativeDispatches?.find(
+        (d) => d.id === recovery.dispatchId,
+      );
+      if (dispatch) {
+        dispatch.reviewedAt = new Date().toISOString();
+        dispatch.resolution = resolution;
+      }
+      const next = p.nativeDispatches?.find(
+        (d) => d.state === "unknown" && !d.reviewedAt,
+      );
+      p.recoveryRequired = next
+        ? {
+            dispatchId: next.id,
+            since: next.startedAt,
+            modelId: next.modelId,
+            message:
+              "Another interrupted native operation still needs review. No operation was replayed.",
+          }
+        : undefined;
+      this.store.save(p);
+      if (
+        !p.nativeDispatches?.some(
+          (d) =>
+            d.state === "unknown" &&
+            !d.reviewedAt &&
+            d.binding.sessionId === sessionId,
+        )
+      )
+        this.broker.acknowledgeOutcome(sessionId);
+      this.publish();
+    };
+    if (mode === "abandon-new") {
+      const dispatch = p.nativeDispatches?.find(
+        (d) => d.id === recovery.dispatchId,
+      );
+      if (!dispatch || dispatch.binding.documentId !== "__new__")
+        throw new Error(
+          "Only an interrupted new-part operation can be abandoned for a fresh target.",
+        );
+      const program = dispatch.binding.sessionId.startsWith("solidworks:")
+        ? "solidworks"
+        : dispatch.binding.sessionId.startsWith("freecad:")
+          ? "freecad"
+          : undefined;
+      if (!program)
+        throw new Error("The interrupted CAD application is unknown.");
+      return this.localWorkspace(
+        "Checking CAD before starting fresh",
+        async (signal) => {
+          const sessions = await this.lifecycle.ensure(program);
+          const ready = sessions.find((s) => s.ready && s.connected);
+          if (!ready || signal.aborted)
+            throw new Error("No fresh CAD target was selected.");
+          this.diagnostics.sessions = [
+            ...this.diagnostics.sessions.filter((s) => s.program !== program),
+            ...sessions,
+          ];
+          p.binding = { sessionId: ready.id, documentId: "__new__" };
+          p.preferredCad = program;
+          delete p.targetModelId;
+          delete p.threadId;
+          this.viewportSelection = undefined;
+          for (const plan of p.cadPlans ?? [])
+            if (plan.status === "pending") {
+              plan.status = "declined";
+              plan.feedback =
+                "Discarded when the engineer selected a fresh target after interrupted native work.";
+            }
+          for (const question of p.questions ?? [])
+            if (
+              question.status === "pending" ||
+              (question.status === "answered" && !question.resumedAt)
+            ) {
+              question.status = "cancelled";
+              question.resumedAt = new Date().toISOString();
+            }
+          p.decisions.push(
+            `Engineer reviewed interrupted new-part dispatch ${recovery.dispatchId} and selected a fresh target at ${new Date().toISOString()}. The partial native part was retained; no operation was replayed or restored.`,
+          );
+          finishReview("abandoned-new", dispatch.binding.sessionId);
+        },
+      );
+    }
+    const session = this.diagnostics.sessions.find(
+        (s) => s.id === p.binding?.sessionId,
+      ),
+      doc = session?.documents.find((d) => d.id === p.binding?.documentId);
+    const read = p.operations
+      .slice()
+      .reverse()
+      .find(
+        (o) =>
+          o.operation === "get_model_state" &&
+          o.result.ok &&
+          o.startedAt >= recovery.since &&
+          JSON.stringify(o.binding) === JSON.stringify(p.binding),
+      );
+    if (
+      !session?.ready ||
+      !doc?.writable ||
+      doc.projectId !== p.id ||
+      !read ||
+      (recovery.modelId && doc.modelId !== recovery.modelId)
+    )
+      throw new Error(
+        "Select and inspect the affected project-owned native part in Model details before acknowledging recovery.",
+      );
+    p.decisions.push(
+      `Engineer reviewed interrupted dispatch ${recovery.dispatchId} against model ${doc.modelId ?? doc.id} at ${new Date().toISOString()}. New plans may be reviewed; the interrupted operation is not replayed.`,
+    );
+    finishReview("inspected", session.id);
+  }
+  async importWorkbook(bytes: Buffer, title: string) {
+    const p = this.project();
+    if (p.archivedAt)
+      throw new Error("Restore the project before importing a workbook.");
+    return this.localWorkspace(
+      "Importing engineering table",
+      async (signal) => ({
+        ok: true,
+        data: await importWorkbook(
+          new ProjectWorkspace(this.directory, p.id),
+          bytes,
+          title,
+          signal,
+        ),
+      }),
+    );
+  }
+  private async localWorkspace<T>(
+    label: string,
+    execute: (signal: AbortSignal) => Promise<T>,
+  ) {
+    if (this.busy) throw new Error("A task is already running.");
+    const p = this.project();
+    this.busy = true;
+    this.taskProjectId = p.id;
+    this.abort = new AbortController();
+    this.task = {
+      id: randomUUID(),
+      projectId: p.id,
+      kind: "workspace",
+      label,
+      startedAt: new Date().toISOString(),
+      stopping: false,
+    };
+    this.publish();
+    try {
+      return await execute(this.abort.signal);
+    } finally {
+      this.busy = false;
+      this.task = undefined;
+      this.taskProjectId = undefined;
+      this.publish();
+      this.notifyIdle();
+    }
+  }
+  private async askQuestion(
+    raw: unknown,
+    p: Project,
+    action?: DownloadAction,
+  ): Promise<ToolResult> {
+    const input = questionInput.parse(raw);
+    if (new Set(input.options).size !== input.options.length)
+      throw new Error("Question options must be distinct.");
+    const q: ProjectQuestion = {
+      ...input,
+      id: randomUUID(),
+      createdAt: new Date().toISOString(),
+      status: "pending",
+      ...(action ? { action } : {}),
+    };
+    if ((p.questions?.filter((q) => q.status === "pending").length ?? 0) >= 3)
+      throw new Error("Answer the pending questions first.");
+    p.questions = [...(p.questions ?? []), q];
+    this.store.save(p);
+    return new Promise((resolve) => {
+      const signal = this.abort?.signal;
+      const finish = (answer: string) => {
+        signal?.removeEventListener("abort", cancel);
+        this.questionWaiters.delete(q.id);
+        resolve({
+          ok: true,
+          data: {
+            questionId: q.id,
+            answer,
+            cancelled: q.status !== "answered",
+            scope: "Answer to this question only; CAD approval is separate.",
+          },
+        });
+      };
+      const cancel = () => {
+        if (!this.preserveQuestionsOnStop) q.status = "cancelled";
+        this.store.save(p);
+        finish("Question cancelled; do not continue the proposed action.");
+      };
+      this.questionWaiters.set(q.id, finish);
+      signal?.addEventListener("abort", cancel, { once: true });
+      this.progress("Waiting for your answer; AI processing is paused.");
+      this.publish();
+      if (signal?.aborted) cancel();
+    });
+  }
+  private async executeAgreement(
+    q: ProjectQuestion,
+    p: Project,
+  ): Promise<ToolResult> {
+    const action = q.action;
+    if (
+      !action ||
+      action.state !== "pending" ||
+      q.status !== "answered" ||
+      q.answer !== "Accept and download"
+    )
+      return {
+        ok: false,
+        error: {
+          code: "AGREEMENT_DECLINED",
+          message: "No approved manufacturer download is pending.",
+        },
+      };
+    action.state = "dispatched";
+    this.store.save(p);
+    this.publish();
+    try {
+      const current = await inspectDownloadAgreement(
+        action.sourceUrl,
+        action.downloadUrl,
+        action.name,
+        this.abort?.signal,
+      );
+      if (current.termsSha256 !== action.termsSha256)
+        throw new Error(
+          "Manufacturer terms changed after review. Request a new agreement card.",
+        );
+      const downloaded = await fetchPublic(
+        action.downloadUrl,
+        this.abort?.signal,
+        32 * 1024 * 1024,
+        0,
+        (url) => {
+          if (url.href !== action.downloadUrl)
+            throw new Error(
+              "The approved file redirects. Review its new destination first.",
+            );
+        },
+      );
+      if (downloaded.finalUrl !== action.downloadUrl)
+        throw new Error(
+          "The approved file redirected. Review the new destination before downloading.",
+        );
+      this.abort?.signal.throwIfAborted();
+      const reference = new ReferenceLibrary(this.directory, p.id).add(
+        downloaded.bytes,
+        action.name,
+        action.sourceUrl,
+        downloaded.finalUrl,
+      );
+      action.state = "completed";
+      action.referenceId = reference.id;
+      this.store.save(p);
+      this.publish();
+      return {
+        ok: true,
+        data: { reference, termsSha256: action.termsSha256, questionId: q.id },
+      };
+    } catch (error) {
+      action.state = "failed";
+      action.error = error instanceof Error ? error.message : String(error);
+      this.store.save(p);
+      this.publish();
+      return {
+        ok: false,
+        error: { code: "AGREEMENT_DOWNLOAD_FAILED", message: action.error },
+      };
+    }
+  }
+  private async askAgreement(
+    args: Record<string, unknown>,
+    p: Project,
+  ): Promise<ToolResult> {
+    const action = await inspectDownloadAgreement(
+      String(args.sourceUrl),
+      String(args.downloadUrl),
+      typeof args.name === "string" ? args.name : undefined,
+      this.abort?.signal,
+    );
+    const answer = await this.askQuestion(
+      {
+        question: `Accept the manufacturer's terms and download ${action.name}?`,
+        details: `Source: ${action.sourceUrl}\nFile: ${action.downloadUrl}\nTerms SHA-256: ${action.termsSha256}\n\n${action.terms}\n\nAccepting authorizes this one file download. It does not grant CAD approval or additional cloud consent.`,
+        options: ["Accept and download", "Decline", "Request changes"],
+        allowOther: true,
+      },
+      p,
+      action,
+    );
+    const id = (answer.data as { questionId: string }).questionId;
+    return this.executeAgreement(
+      p.questions!.find((q) => q.id === id)!,
+      p,
+    );
+  }
+  async answerQuestion(id: string, answer: string) {
+    const p = this.project(),
+      q = p.questions?.find((q) => q.id === id);
+    if (!q || q.status === "cancelled" || q.resumedAt || p.archivedAt)
+      throw new Error("Question is unavailable or already resumed.");
+    const waiter = this.questionWaiters.get(id);
+    if (this.busy && !waiter)
+      throw new Error(
+        "Wait for the active task before resuming this question.",
+      );
+    answer = answer.trim();
+    if (
+      !answer ||
+      answer.length > 5000 ||
+      (!q.allowOther && !q.options.includes(answer))
+    )
+      throw new Error("Select one of the offered answers.");
+    if (q.status === "answered" && q.answer !== answer)
+      throw new Error("This answer was already recorded.");
+    q.status = "answered";
+    q.answer = answer;
+    q.answeredAt ??= new Date().toISOString();
+    this.store.save(p);
+    this.publish();
+    if (waiter) {
+      q.resumedAt = new Date().toISOString();
+      this.store.save(p);
+      waiter(answer);
+      this.publish();
+      return;
+    }
+    // A restart has no waiting provider request. Resume a fresh turn with the exact receipt.
+    q.resumedAt = new Date().toISOString();
+    this.store.save(p);
+    if (q.action) {
+      const result = await this.localWorkspace(
+        "Downloading approved reference",
+        () => this.executeAgreement(q, p),
+      );
+      p.messages.push({
+        id: randomUUID(),
+        role: "system",
+        createdAt: new Date().toISOString(),
+        text: result.ok
+          ? `Manufacturer download completed: ${q.action.name}. The source and agreement receipt are saved with this project.`
+          : result.error!.message,
+      });
+      this.store.save(p);
+      this.publish();
+      return;
+    }
+    try {
+      await this.send(
+        `Continue from recorded question ${q.id}. Question: ${q.question}\nDetails: ${q.details ?? ""}\nMy answer: ${answer}\nThis is only an answer to that question, not blanket CAD approval.`,
+      );
+    } catch (error) {
+      delete q.resumedAt;
+      this.store.save(p);
+      this.publish();
+      throw error;
+    }
+  }
   private progress(message: string) {
     const event: AppEvent = {
       type: "progress",
@@ -297,10 +808,18 @@ export class Controller {
     this.emit(event);
   }
   async diagnose() {
-    if (this.busy)
-      throw new Error(
-        "Wait for the current task before refreshing connections.",
-      );
+    if (this.diagnosticsRun) return this.diagnosticsRun;
+    const run = this.localWorkspace("Checking connections", () =>
+      this.probeConnections(),
+    ).then(() => this.snapshot());
+    this.diagnosticsRun = run;
+    try {
+      return await run;
+    } finally {
+      if (this.diagnosticsRun === run) this.diagnosticsRun = undefined;
+    }
+  }
+  private async probeConnections() {
     this.progress("Checking local CAD bridges and Codex App Server…");
     const probingProvider = this.provider;
     const [sessions, provider] = await Promise.all([
@@ -331,6 +850,10 @@ export class Controller {
       timestamp: new Date().toISOString(),
     };
     this.progress("Connection checks finished.");
+    if (!this.abort?.signal.aborted) {
+      this.reconnectOwnedTarget(this.project());
+      this.applyDefault(this.project());
+    }
     this.publish();
     return this.snapshot();
   }
@@ -339,6 +862,7 @@ export class Controller {
     const p = this.newProject(name.trim() || "Untitled project");
     this.projects.unshift(p);
     this.activeId = p.id;
+    this.applyDefault(p);
     this.publish();
     return this.snapshot();
   }
@@ -349,6 +873,8 @@ export class Controller {
       throw new Error("Unknown project");
     this.activeId = id;
     this.viewportSelection = undefined;
+    this.reconnectOwnedTarget(this.project());
+    this.applyDefault(this.project());
     this.publish();
     return this.snapshot();
   }
@@ -398,6 +924,12 @@ export class Controller {
     )
       throw new Error("CAD target is unavailable.");
     this.project().binding = { ...binding };
+    this.project().preferredCad = s.program;
+    const document = s.documents.find((d) => d.id === binding.documentId);
+    this.project().targetModelId =
+      document?.writable && document.projectId === this.project().id
+        ? document.modelId
+        : undefined;
     this.viewportSelection = undefined;
     this.project().threadId = undefined;
     this.store.save(this.project());
@@ -445,9 +977,96 @@ export class Controller {
     this.publish();
     return this.snapshot();
   }
+  private applyDefault(p: Project) {
+    if (!p.preferredCad && p.binding) {
+      if (p.binding.sessionId.startsWith("solidworks:"))
+        p.preferredCad = "solidworks";
+      else if (p.binding.sessionId.startsWith("freecad:"))
+        p.preferredCad = "freecad";
+    }
+    if (p.binding || p.archivedAt) return;
+    const selected = defaultCad(p.preferredCad, this.diagnostics.sessions);
+    if (!selected) return;
+    p.preferredCad ??= selected.program;
+    if (selected.ready && selected.connected) {
+      p.binding = { sessionId: selected.id, documentId: "__new__" };
+      this.progress(
+        `Selected ${selected.label} · new part by default. Change the target in the toolbar at any time.`,
+      );
+    }
+    this.store.save(p);
+  }
+  private reconnectOwnedTarget(p: Project) {
+    if (!p.binding || p.binding.documentId === "__new__" || p.archivedAt)
+      return;
+    const current = this.diagnostics.sessions.find(
+      (s) => s.id === p.binding!.sessionId,
+    );
+    if (
+      current?.ready &&
+      current.connected &&
+      current.documents.some((d) => d.id === p.binding!.documentId)
+    )
+      return;
+    const historical = p.operations
+      .slice()
+      .reverse()
+      .find((o) => {
+        const d = o.result.data as
+          | {
+              documentId?: string;
+              modelId?: string;
+              projectId?: string;
+              writable?: boolean;
+            }
+          | undefined;
+        return (
+          d?.modelId &&
+          d.projectId === p.id &&
+          d.writable &&
+          (d.documentId === p.binding!.documentId ||
+            o.binding.documentId === p.binding!.documentId)
+        );
+      });
+    const modelId =
+      p.targetModelId ??
+      (historical?.result.data as { modelId?: string } | undefined)?.modelId;
+    if (!modelId) return;
+    const program =
+      p.preferredCad ??
+      (p.binding.sessionId.startsWith("solidworks:")
+        ? "solidworks"
+        : p.binding.sessionId.startsWith("freecad:")
+          ? "freecad"
+          : undefined);
+    const matches = this.diagnostics.sessions
+      .filter((s) => s.ready && s.connected && s.program === program)
+      .flatMap((s) =>
+        s.documents
+          .filter(
+            (d) => d.writable && d.projectId === p.id && d.modelId === modelId,
+          )
+          .map((d) => ({ s, d })),
+      );
+    if (matches.length !== 1) return;
+    const { s, d } = matches[0]!;
+    p.binding = { sessionId: s.id, documentId: d.id };
+    p.targetModelId = modelId;
+    p.threadId = undefined;
+    this.viewportSelection = undefined;
+    this.store.save(p);
+    this.progress(
+      `Reconnected the verified project-owned model in ${s.label}. Old picks are invalid; no native operation was replayed.`,
+    );
+  }
   async send(prompt: string) {
     if (this.busy) throw new Error("A task is already running.");
     const p = this.project();
+    if (p.questions?.some((q) => q.status === "pending"))
+      throw new Error(
+        "Answer or cancel the pending question before sending another prompt.",
+      );
+    this.applyDefault(p);
     const pendingPlan = p.cadPlans?.find((plan) => plan.status === "pending");
     if (
       pendingPlan &&
@@ -465,7 +1084,7 @@ export class Controller {
     }
     if (p.archivedAt)
       throw new Error("Restore this project before continuing work.");
-    const target = this.diagnostics.sessions.find(
+    let target = this.diagnostics.sessions.find(
       (s) => s.id === p.binding?.sessionId,
     );
     if (
@@ -475,7 +1094,7 @@ export class Controller {
       throw new Error(
         "This request names SOLIDWORKS, but this project targets FreeCAD. Select SOLIDWORKS before sending; your request has not been run.",
       );
-    const binding = p.binding ? { ...p.binding } : undefined;
+    let binding = p.binding ? { ...p.binding } : undefined;
     const status = this.diagnostics.providers.find(
       (s) => s.id === this.config.provider,
     );
@@ -489,6 +1108,7 @@ export class Controller {
     });
     if (blocker) throw new Error(blocker.reason);
     this.busy = true;
+    p.usage = undefined;
     this.taskProjectId = p.id;
     const taskId = randomUUID();
     this.task = {
@@ -525,7 +1145,16 @@ export class Controller {
       const targetDocument = session?.documents.find(
         (d) => d.id === binding?.documentId,
       );
-      const operations = (session?.capabilities ?? []).filter(
+      const newIntent = !binding || binding.documentId === "__new__";
+      const catalog =
+        (session?.ready
+          ? session.capabilities
+          : newIntent
+            ? this.adapters
+                .find((a) => a.id === p.preferredCad)
+                ?.availableOperations?.()
+            : []) ?? [];
+      const operations = catalog.filter(
         (op) =>
           op !== "get_viewport" &&
           (targetDocument?.kind !== "assembly" ||
@@ -548,7 +1177,9 @@ export class Controller {
         requirements: p.requirements,
         decisions: p.decisions,
         binding,
-        targetApplication: session?.label ?? null,
+        targetApplication: session?.label ?? p.preferredCad ?? null,
+        connectionPolicy:
+          "Research and project tools work independently. For a new-part intent the host starts the preferred CAD application on the first CAD request. No existing document is adopted automatically.",
         targetDocument:
           session?.documents.find((d) => d.id === binding?.documentId)?.name ??
           "New part",
@@ -577,13 +1208,25 @@ export class Controller {
                 )
               : o.result.data,
         })),
-        conversation: p.messages.slice(-12).filter((m) => m.id !== assistantId),
+        questionReceipts: p.questions?.slice(-10),
         permissionMode: this.config.mode,
-        recentPlans: (p.cadPlans ?? [])
-          .slice(-3)
-          .map(({ result, ...plan }) => plan),
+        recentPlans: (p.cadPlans ?? []).slice(-3).map((plan) => ({
+          id: plan.id,
+          summary: plan.summary,
+          operation: plan.operation,
+          status: plan.status,
+          error: plan.result?.error,
+        })),
       });
-      const tools = [...referenceTools, ...discoverTools(operations)];
+      const initialContext = JSON.stringify({
+        conversation: p.messages.slice(0, -2).slice(-12),
+      });
+      const viewedReferences = new Map<string, ToolResult>();
+      const tools = [
+        ...workbenchTools,
+        ...referenceTools,
+        ...discoverTools(operations),
+      ];
       if (this.config.mode === "plan" || this.config.mode === "advanced") {
         const proposal = proposalTool(operations);
         if (proposal) tools.unshift(proposal);
@@ -597,6 +1240,7 @@ export class Controller {
           effort: this.config.effort || undefined,
           threadId: p.threadId,
           context,
+          initialContext,
           tools,
           signal: this.abort.signal,
           onStopping: () => {
@@ -611,15 +1255,116 @@ export class Controller {
             m.text += event.delta;
             this.emit({ type: "text", projectId: p.id, delta: event.delta });
           } else if (event.type === "thread") p.threadId = event.threadId;
+          else if (event.type === "context_reset") viewedReferences.clear();
           else if (event.type === "progress") this.progress(event.message);
-          else if (event.type === "error") this.progress(event.message);
+          else if (event.type === "usage") {
+            p.usage = event.tokens;
+            this.publish();
+          } else if (event.type === "error") this.progress(event.message);
         },
         async (name, args) => {
+          if (!proposalMade && isWorkbenchTool(name)) {
+            try {
+              args = parseWorkbenchArgs(name, args);
+            } catch (error) {
+              return {
+                ok: false,
+                error: {
+                  code: "INVALID_ARGUMENTS",
+                  message:
+                    error instanceof Error ? error.message : String(error),
+                },
+              };
+            }
+            if (name === "import_reference_table") {
+              try {
+                const source = new ReferenceLibrary(
+                  this.directory,
+                  p.id,
+                ).resolve(String(args.assetId));
+                return {
+                  ok: true,
+                  data: await importWorkbook(
+                    new ProjectWorkspace(this.directory, p.id),
+                    source.bytes,
+                    String(args.title).slice(0, 160),
+                    this.abort?.signal,
+                  ),
+                };
+              } catch (error) {
+                return {
+                  ok: false,
+                  error: {
+                    code: "TABLE_IMPORT_FAILED",
+                    message:
+                      error instanceof Error ? error.message : String(error),
+                  },
+                };
+              }
+            }
+            if (name === "request_decision") return this.askQuestion(args, p);
+            if (name === "download_agreement_reference")
+              return this.askAgreement(args, p);
+            return executeWorkbench(
+              new ProjectWorkspace(this.directory, p.id),
+              name,
+              args,
+              this.abort?.signal,
+            );
+          }
           if (isReferenceTool(name) && !proposalMade) {
-            const result = await new ReferenceLibrary(
-              this.directory,
-              p.id,
-            ).execute(name, args, this.abort?.signal);
+            const library = new ReferenceLibrary(this.directory, p.id);
+            const crop = args.crop as
+              | { x?: unknown; y?: unknown; width?: unknown; height?: unknown }
+              | undefined;
+            const viewKey =
+              name === "view_reference"
+                ? JSON.stringify({
+                    assetId: args.assetId,
+                    page: args.page ?? 1,
+                    crop: crop
+                      ? {
+                          x: crop.x,
+                          y: crop.y,
+                          width: crop.width,
+                          height: crop.height,
+                        }
+                      : null,
+                  })
+                : undefined;
+            if (viewKey && viewedReferences.has(viewKey)) {
+              try {
+                library.resolve(String(args.assetId));
+                this.progress(
+                  "Reusing the immutable reference view already supplied in this turn.",
+                );
+                return viewedReferences.get(viewKey)!;
+              } catch (error) {
+                return {
+                  ok: false,
+                  error: {
+                    code: "REFERENCE_CHANGED",
+                    message:
+                      error instanceof Error ? error.message : String(error),
+                  },
+                };
+              }
+            }
+            const result = await library.execute(
+              name,
+              args,
+              this.abort?.signal,
+            );
+            if (viewKey && result.ok && viewedReferences.size < 20)
+              viewedReferences.set(viewKey, {
+                ok: true,
+                data: {
+                  ...(result.data as Record<string, unknown>),
+                  visionAlreadyProvided: true,
+                  notice:
+                    "The exact image for this immutable view was already provided earlier in this turn; use that earlier vision input.",
+                },
+              });
             this.progress(
               `${name.replaceAll("_", " ")}: ${result.ok ? "completed" : result.error?.message}`,
             );
@@ -634,6 +1379,56 @@ export class Controller {
                   "The concrete plan is waiting for the application's review buttons. End this turn; do not make further CAD calls.",
               },
             };
+          if (
+            p.recoveryRequired &&
+            (name === "propose_cad_plan" ||
+              writeOperations.has(name as Operation))
+          )
+            return {
+              ok: false,
+              error: {
+                code: "RECOVERY_REQUIRED",
+                message: p.recoveryRequired.message,
+              },
+            };
+          if (
+            newIntent &&
+            p.preferredCad &&
+            (!target?.ready || !target.connected)
+          ) {
+            try {
+              const sessions = await this.lifecycle.ensure(p.preferredCad);
+              if (this.abort?.signal.aborted)
+                return {
+                  ok: false,
+                  error: {
+                    code: "CANCELLED",
+                    message: "Cancelled before CAD admission.",
+                  },
+                };
+              this.diagnostics.sessions = [
+                ...this.diagnostics.sessions.filter(
+                  (s) => s.program !== p.preferredCad,
+                ),
+                ...sessions,
+              ];
+              target = sessions.find((s) => s.ready && s.connected);
+              if (!target) throw new Error("CAD did not become ready.");
+              binding = { sessionId: target.id, documentId: "__new__" };
+              p.binding = { ...binding };
+              this.store.save(p);
+              this.publish();
+            } catch (error) {
+              return {
+                ok: false,
+                error: {
+                  code: "CAD_STARTUP_FAILED",
+                  message:
+                    error instanceof Error ? error.message : String(error),
+                },
+              };
+            }
+          }
           if (!binding)
             return {
               ok: false,
@@ -811,6 +1606,48 @@ export class Controller {
       else this.progress("Plan declined. No CAD changes were made.");
       return;
     }
+    if (project.recoveryRequired)
+      throw new Error(project.recoveryRequired.message);
+    const oldSession = this.diagnostics.sessions.find(
+      (s) => s.id === plan.binding.sessionId,
+    );
+    if (
+      plan.binding.documentId === "__new__" &&
+      (!oldSession?.ready || !oldSession.connected)
+    ) {
+      const program =
+        project.preferredCad ??
+        (plan.binding.sessionId.startsWith("solidworks:")
+          ? "solidworks"
+          : plan.binding.sessionId.startsWith("freecad:")
+            ? "freecad"
+            : undefined);
+      if (!program)
+        throw new Error(
+          "Select a CAD application before approving this new-part plan.",
+        );
+      await this.localWorkspace(
+        "Preparing approved new-part target",
+        async () => {
+          const sessions = await this.lifecycle.ensure(program),
+            ready = sessions.find((s) => s.ready && s.connected);
+          if (!ready?.capabilities.includes(plan.operation))
+            throw new Error(
+              "The restarted CAD connection cannot execute this plan. Request a revised plan.",
+            );
+          if (this.abort?.signal.aborted)
+            throw new Error("Cancelled before native plan dispatch.");
+          this.diagnostics.sessions = [
+            ...this.diagnostics.sessions.filter((s) => s.program !== program),
+            ...sessions,
+          ];
+          plan.binding = { sessionId: ready.id, documentId: "__new__" };
+          project.binding = { ...plan.binding };
+          this.viewportSelection = undefined;
+          this.store.save(project);
+        },
+      );
+    }
     // Single-use authorization is kept in main and consumed by the broker for these exact arguments.
     plan.arguments = operationSchemas[plan.operation].parse(
       plan.arguments,
@@ -847,6 +1684,14 @@ export class Controller {
     args: Record<string, unknown>,
     approvedPlan?: CadPlan,
   ): Promise<ToolResult> {
+    if (this.project().recoveryRequired && writeOperations.has(operation))
+      return {
+        ok: false,
+        error: {
+          code: "RECOVERY_REQUIRED",
+          message: this.project().recoveryRequired!.message,
+        },
+      };
     if (this.busy) throw new Error("A task is already running.");
     const p = this.project();
     if (!p.binding) throw new Error("Select a CAD target first.");
@@ -954,6 +1799,7 @@ export class Controller {
     if (this.task?.kind === "ai") await this.provider.cancel();
   }
   async dispose() {
+    this.preserveQuestionsOnStop = true;
     await this.cancel().catch(() => {});
     if (this.busy)
       await new Promise<void>((resolve) => this.idleWaiters.push(resolve));

@@ -42,7 +42,9 @@ export const plateSchema = z
       });
   });
 export const operationSchemas = {
-  get_viewport: z.object({}).strict(),
+  get_viewport: z
+    .object({ detail: z.enum(["auto", "overview", "detailed"]).optional() })
+    .strict(),
   inspect_reference: z
     .object({ reference: z.string().regex(/^(face|edge):[0-9a-f]{32}$/) })
     .strict(),

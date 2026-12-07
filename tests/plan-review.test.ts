@@ -87,6 +87,8 @@ function fixture() {
   );
   return {
     controller,
+    session,
+    adapter,
     calls,
     get turns() {
       return turns;
@@ -103,6 +105,33 @@ function fixture() {
   };
 }
 describe("concrete CAD plan review", () => {
+  it("reconnects an approved, unstarted new-part intent without another model turn", async () => {
+    const f = fixture();
+    try {
+      await f.setup();
+      await f.controller.send("Make a block");
+      const plan = f.controller.snapshot().projects[0]!.cadPlans![0]!,
+        args = structuredClone(plan.arguments);
+      f.session.ready = false;
+      f.session.connected = false;
+      f.adapter.probe = async () => [
+        {
+          ...f.session,
+          id: "solidworks:restarted",
+          ready: true,
+          connected: true,
+        },
+      ];
+      await f.controller.reviewPlan(plan.id, "approve");
+      expect(f.calls).toHaveLength(1);
+      expect(f.calls[0]!.binding.sessionId).toBe("solidworks:restarted");
+      expect(f.calls[0]!.arguments).toEqual(args);
+      expect(f.turns).toBe(1);
+      expect(plan.status).toBe("completed");
+    } finally {
+      await f.close();
+    }
+  });
   it("stores the proposal without native writes and executes its exact arguments once without another model turn", async () => {
     const f = fixture();
     try {

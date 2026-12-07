@@ -16,7 +16,7 @@ export class RunWatchdog {
     options: { idleMs?: number; activeMs?: number; now?: () => number } = {},
   ) {
     this.idleMs = options.idleMs ?? 600_000;
-    this.activeMs = options.activeMs ?? 3_600_000;
+    this.activeMs = options.activeMs ?? 1_200_000;
     this.now = options.now ?? (() => performance.now());
     if (![this.idleMs, this.activeMs].every((n) => Number.isFinite(n) && n > 0))
       throw new Error("Invalid provider deadline.");

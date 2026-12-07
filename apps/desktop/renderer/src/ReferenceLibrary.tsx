@@ -52,7 +52,7 @@ export function ReferenceLibrary({
     setLoading(false);
     if (!selected) return;
     const asset = assets.find((a) => a.id === selected);
-    if (asset?.kind === "step") return;
+    if (asset?.kind === "step" || asset?.kind === "zip") return;
     setLoading(true);
     void api
       .previewReference(projectId, selected, page)
@@ -145,7 +145,39 @@ export function ReferenceLibrary({
               Open source ↗
             </button>
           )}
-          {asset.kind === "step" ? (
+          {asset.kind === "zip" ? (
+            <div>
+              <p className="small">
+                ZIP package. Extraction retains the source and indexes supported
+                drawings, images and STEP files.
+              </p>
+              {["inspect_archive", "extract_archive"].map((name) => (
+                <button
+                  key={name}
+                  disabled={busy || archived || loading}
+                  onClick={async () => {
+                    setLoading(true);
+                    setError("");
+                    try {
+                      const r = await api.workbench(name, {
+                        assetId: asset.id,
+                      });
+                      setPreview(r);
+                      await refresh();
+                    } catch (e) {
+                      setError(String(e));
+                    } finally {
+                      setLoading(false);
+                    }
+                  }}
+                >
+                  {name === "inspect_archive" ? "Inspect ZIP" : "Extract ZIP"}
+                </button>
+              ))}
+              {loading && <p role="status">Processing ZIP…</p>}
+              {preview && <pre>{JSON.stringify(preview, null, 2)}</pre>}
+            </div>
+          ) : asset.kind === "step" ? (
             <p className="small">
               Ready for native import. Choose SOLIDWORKS → Create a new part,
               then ask “Import this project’s STEP reference.” Review the import

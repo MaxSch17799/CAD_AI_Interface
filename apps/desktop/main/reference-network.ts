@@ -60,11 +60,13 @@ export async function fetchPublic(
   signal?: AbortSignal,
   limit = 32 * 1024 * 1024,
   hops = 0,
+  allowUrl?: (url: URL) => void,
 ): Promise<{ bytes: Buffer; finalUrl: string; contentType: string }> {
   if (hops > 5) throw new Error("Too many redirects.");
   signal?.throwIfAborted();
   const url = publicUrl(value),
     host = url.hostname.replace(/^\[|\]$/g, "");
+  allowUrl?.(url);
   const addresses = isIP(host)
     ? [{ address: host, family: isIP(host) }]
     : await lookup(host, { all: true });
@@ -109,7 +111,7 @@ export async function fetchPublic(
           }
           if (url.protocol === "https:" && destination.protocol !== "https:")
             return reject(new Error("Insecure reference redirect."));
-          fetchPublic(destination.href, signal, limit, hops + 1).then(
+          fetchPublic(destination.href, signal, limit, hops + 1, allowUrl).then(
             resolve,
             reject,
           );

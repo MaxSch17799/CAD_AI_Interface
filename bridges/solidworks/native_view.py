@@ -93,22 +93,23 @@ class NativeView:
         u=unit([a-dot(preferred,normal)*b for a,b in zip(preferred,normal)])
         return dict(origin=origin,normal=normal,u=u,v=unit(cross(normal,u)))
 
-    def snapshot(self,model,document_id,cancelled=lambda:False,progress=lambda message:None):
+    def snapshot(self,model,document_id,cancelled=lambda:False,progress=lambda message:None,detail='auto'):
         check=native_read_budget(self.require,cancelled)
-        try:return self._snapshot(model,document_id,check,progress)
+        try:return self._snapshot(model,document_id,check,progress,detail)
         except Exception:
             self.refs={key:row for key,row in self.refs.items() if identity(row['model'])!=identity(model)}
             self.cache.pop(document_id,None)
             raise
 
-    def _snapshot(self,model,document_id,check=lambda:None,progress=lambda message:None):
+    def _snapshot(self,model,document_id,check=lambda:None,progress=lambda message:None,detail='auto'):
         check()
         assembly=int(model.GetType())==2
         self.require(int(model.GetType()) in (1,2),'MODEL_VIEW_REQUIRED','Select a native part or assembly for the 3D view.')
         stamp=int(model.GetUpdateStamp())
         configuration=self.configuration(model)
         previous=self.cache.get(document_id)
-        if not assembly and previous and previous['stamp']==stamp and previous['configuration']==configuration and identity(previous['model'])==identity(model):return previous['data']
+        self.require(detail in ('auto','overview','detailed'),'INVALID_ARGUMENTS','Unknown preview detail.')
+        if not assembly and previous and previous['stamp']==stamp and previous['configuration']==configuration and identity(previous['model'])==identity(model) and not (detail=='detailed' and previous['data'].get('detail')=='overview'):return previous['data']
         # A new snapshot replaces all picks for this document, never retargeting old tokens.
         self.refs={key:row for key,row in self.refs.items() if identity(row['model'])!=identity(model)}
         snapshot='mesh:'+uuid.uuid4().hex
@@ -129,6 +130,25 @@ class NativeView:
                 native.extend((body,comp.Name2,frame) for body in self.s._solid_bodies(comp))
         else:native=[(body,None,None) for body in binding.wrap(model,self.s._mod.IPartDoc).GetBodies2(0,False) or ()]
         self.require(len(native)<=100,'VIEW_TOO_LARGE','The model exceeds the preview body limit.')
+        if not assembly and (detail=='overview' or (detail=='auto' and sum(int(binding.wrap(body,self.s._mod.IBody2).GetFaceCount()) for body,_,_ in native)>80)):
+            progress('Reading lightweight whole-part display tessellation…')
+            part=binding.wrap(model,self.s._mod.IPartDoc)
+            count=int(part.GetTessTriangleCount())
+            self.require(0<count<=self.MAX_TRIANGLES,'VIEW_TOO_LARGE','The native display mesh exceeds 50,000 triangles or is unavailable.')
+            raw=list(part.GetTessTriangles(True) or ())
+            check()
+            self.require(len(raw)==count*9,'INVALID_MESH','Whole-part display triangles are incomplete.')
+            positions=[round(float(v)*1000,6) for v in raw]
+            self.require(all(math.isfinite(v) and abs(v)<=1e7 for v in positions),'INVALID_MESH','Native mesh contains invalid coordinates.')
+            self.require(int(model.GetUpdateStamp())==stamp and self.configuration(model)==configuration,'STALE_SELECTION','The model changed during preview. Refresh the view.')
+            face_id='view:'+uuid.uuid4().hex
+            data=dict(snapshotId=snapshot,documentId=document_id,updateStamp=stamp,readAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),units='mm',detail='overview',bounds=dict(min=[min(positions[i::3]) for i in range(3)],max=[max(positions[i::3]) for i in range(3)]),faces=[dict(id=face_id,bodyId='body:overview',label='Whole-part preview',kind='overview',areaMm2=0,positions=positions)],edges=[],bodies=[dict(id='body:overview',label='Complete part preview',faceIds=[face_id],edgeIds=[])],triangleCount=count,source='SOLIDWORKS whole-part display tessellation',warnings=['Lightweight preview combines all solid bodies. Exact face/edge selection and per-body visibility require Load detailed geometry. This display mesh is not a geometry measurement.'])
+            self.require(len(json.dumps(data))<=7000000,'VIEW_TOO_LARGE','The native preview exceeds the 7 MB transport-safe limit.')
+            if document_id not in self.cache and len(self.cache)>=3:
+                retired=self.cache.pop(next(iter(self.cache)))['data']['snapshotId']
+                self.refs={key:row for key,row in self.refs.items() if row['snapshot']!=retired}
+            self.cache[document_id]=dict(stamp=stamp,configuration=configuration,model=model,data=data)
+            return data
         for bi,(dispatch,component,transform) in enumerate(native):
             check()
             progress('Reading native preview body '+str(bi+1)+'/'+str(len(native))+'…')
@@ -191,8 +211,8 @@ class NativeView:
         bounds=dict(min=[min(min(face['positions'][axis::3]) for face in faces) for axis in range(3)],max=[max(max(face['positions'][axis::3]) for face in faces) for axis in range(3)])
         self.require(int(model.GetUpdateStamp())==stamp,'STALE_SELECTION','The model changed during tessellation. Refresh the view.')
         self.require(self.configuration(model)==configuration,'STALE_SELECTION','The native configuration changed during tessellation. Refresh the view.')
-        data=dict(snapshotId=snapshot,documentId=document_id,updateStamp=stamp,readAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),units='mm',bounds=bounds,faces=faces,edges=edges,bodies=bodies,triangleCount=triangle_count,source='SOLIDWORKS native assembly display tessellation (view only)' if assembly else 'SOLIDWORKS native display tessellation',warnings=list(set(warnings)))
-        self.require(len(json.dumps(data))<=10000000,'VIEW_TOO_LARGE','The complete native preview exceeds the 10 MB response limit.')
+        data=dict(snapshotId=snapshot,documentId=document_id,updateStamp=stamp,readAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),units='mm',detail='detailed',bounds=bounds,faces=faces,edges=edges,bodies=bodies,triangleCount=triangle_count,source='SOLIDWORKS native assembly display tessellation (view only)' if assembly else 'SOLIDWORKS native display tessellation',warnings=list(set(warnings)))
+        self.require(len(json.dumps(data))<=7000000,'VIEW_TOO_LARGE','The complete native preview exceeds the 7 MB transport-safe limit.')
         self.cache[document_id]=dict(stamp=stamp,configuration=configuration,model=model,data=data)
         while len(self.cache)>3:
             retired=self.cache.pop(next(iter(self.cache)))['data']['snapshotId']

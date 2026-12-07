@@ -51,8 +51,8 @@ describe("SOLIDWORKS inspection worker transport", () => {
     vi.useFakeTimers();
     const running = f.adapter.execute({
       ...request,
-      operation: "inspect_geometry",
-      arguments: { kind: "dimensions" },
+      operation: "get_model_state",
+      arguments: {},
     });
     await vi.advanceTimersByTimeAsync(20_001);
     expect(f.child.kill).not.toHaveBeenCalled();
@@ -124,7 +124,7 @@ describe("SOLIDWORKS inspection worker transport", () => {
     const g = fixture();
     vi.useFakeTimers();
     const timedOut = g.adapter.execute(request);
-    await vi.advanceTimersByTimeAsync(20_001);
+    await vi.advanceTimersByTimeAsync(180_001);
     expect((await timedOut).error?.message).toContain("timed out");
     expect(g.child.kill).toHaveBeenCalledOnce();
     expect(g.messages).toHaveLength(1);

@@ -19,11 +19,18 @@ export interface BrokerOptions {
     signal: AbortSignal,
   ) => Promise<boolean | { allow: boolean; feedback?: string }>;
   log: (entry: OperationRecord) => void;
+  beforeDispatch?: (
+    entry: Omit<OperationRecord, "result">,
+    args: Record<string, unknown>,
+  ) => void;
 }
 export class ToolBroker {
   private active = false;
   private uncertain = new Set<string>();
   constructor(private options: BrokerOptions) {}
+  acknowledgeOutcome(sessionId: string) {
+    this.uncertain.delete(sessionId);
+  }
   async execute(
     operation: Operation,
     args: unknown,
@@ -90,6 +97,7 @@ export class ToolBroker {
     if (!adapter) return fail("NO_ADAPTER", "CAD adapter unavailable.");
     this.active = true;
     let startedAt: string | undefined;
+    const operationId = randomUUID();
     let startedTick: number | undefined;
     try {
       if (writeOperations.has(operation)) {
@@ -134,13 +142,24 @@ export class ToolBroker {
           : {}),
       };
       // Do not abort transport after native execution starts: wait for its outcome, then stop subsequent calls.
-      startedAt = new Date().toISOString();
+      const dispatchTime = new Date().toISOString();
+      this.options.beforeDispatch?.(
+        {
+          id: operationId,
+          taskId,
+          operation,
+          binding: { ...binding },
+          startedAt: dispatchTime,
+        },
+        request.arguments,
+      );
+      startedAt = dispatchTime;
       startedTick = performance.now();
       const result = await adapter.execute(request, signal);
       if (result.error?.code === "OUTCOME_UNKNOWN")
         this.uncertain.add(session.id);
       this.options.log({
-        id: randomUUID(),
+        id: operationId,
         taskId,
         operation,
         binding: { ...binding },
@@ -172,7 +191,7 @@ export class ToolBroker {
       if (result.error?.code === "OUTCOME_UNKNOWN")
         this.uncertain.add(session.id);
       this.options.log({
-        id: randomUUID(),
+        id: operationId,
         taskId,
         operation,
         binding: { ...binding },

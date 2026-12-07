@@ -26,13 +26,15 @@ def dimension_events(session):
 
 def inspect_geometry(session, args, cancelled=lambda: False, progress=lambda message: None, dimension_cache=None, cache_key='model'):
     kind, offset, limit = args.get('kind'), args.get('offset', 0), args.get('limit', 10)
-    if set(args) - {'kind', 'offset', 'limit', 'feature', 'updateStamp', 'configuration'}:
+    if set(args) - {'kind', 'offset', 'limit', 'feature', 'updateStamp', 'configuration','bodyName'}:
         raise InspectionError('INVALID_ARGUMENTS', 'Unknown geometry inspection parameter.')
     if args.get('updateStamp') is not None and (type(args['updateStamp']) is not int or args['updateStamp'] < 0):
         raise InspectionError('INVALID_ARGUMENTS', 'The update stamp must be a nonnegative integer.')
     if args.get('configuration') is not None and (not isinstance(args['configuration'], str) or not 1 <= len(args['configuration']) <= 200):
         raise InspectionError('INVALID_ARGUMENTS', 'Use the returned native configuration name.')
-    if (kind not in ('faces', 'edges', 'dimensions', 'mass') or
+    if args.get('bodyName') is not None and (not isinstance(args['bodyName'],str) or not 1<=len(args['bodyName'])<=200 or kind not in ('faces','edges')):
+        raise InspectionError('INVALID_ARGUMENTS','bodyName applies only to face/edge pages.')
+    if (kind not in ('faces', 'edges', 'dimensions', 'mass','bodies') or
             type(offset) is not int or not 0 <= offset <= 10000 or
             type(limit) is not int or not 1 <= limit <= 100):
         raise InspectionError('INVALID_ARGUMENTS', 'Use a bounded geometry page (offset 0–10000, limit 1–100).')
@@ -66,8 +68,18 @@ def inspect_geometry(session, args, cancelled=lambda: False, progress=lambda mes
             value = session.get_mass_properties()
         else:
             total = None
-            if kind in ('faces', 'edges'):
-                body = session._solid_body()
+            if kind=='bodies':
+                inventory=session._body_inventory()
+                if len(inventory)>100:raise InspectionError('INSPECTION_LIMIT','Body inventory exceeds 100 solids.')
+                total=len(inventory)
+                rows=[]
+                for i,body in enumerate(inventory):
+                    if offset<=i<offset+limit:
+                        check_cancelled();properties=body.GetMassProperties(1.0)
+                        rows.append(dict(index=i,bodyName=str(body.Name),volumeMm3=float(properties[3])*1e9,centroidMm=[float(v)*1000 for v in properties[:3]]))
+                has_more=offset+len(rows)<total
+            elif kind in ('faces', 'edges'):
+                body = session._scoped_body(args['bodyName']) if args.get('bodyName') else session._solid_body()
                 metadata['bodyName'] = str(body.Name)
                 entities = list(session._body_faces(body) if kind == 'faces' else body.GetEdges() or ())
                 chosen = list(range(len(entities)))

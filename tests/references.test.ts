@@ -16,6 +16,57 @@ import { toolContent } from "../packages/ai-providers/src/tool-content";
 import { Controller } from "../apps/desktop/main/controller";
 
 describe("reference boundaries", () => {
+  it("reuses immutable vision within a turn without retransmitting the same image", async () => {
+    let assetId = "",
+      completed = false;
+    const c = new Controller(
+      mkdtempSync(join(tmpdir(), "ref-reuse-")),
+      join(process.cwd(), "bridges"),
+      {},
+      () => {},
+      {
+        adapters: [],
+        provider: {
+          id: "fixture",
+          probe: async () => ({
+            id: "codex",
+            name: "Fixture",
+            installed: true,
+            connected: true,
+            authenticated: true,
+            detail: "fixture",
+            models: [],
+            capabilities: [],
+          }),
+          run: async (_r, _event, execute) => {
+            const first = await execute("view_reference", { assetId }),
+              again = await execute("view_reference", { page: 1, assetId });
+            expect(first.images).toHaveLength(1);
+            expect(again.images).toBeUndefined();
+            expect((again.data as any).visionAlreadyProvided).toBe(true);
+            expect((again.data as any).measurementInput.viewId).toBe(
+              (first.data as any).measurementInput.viewId,
+            );
+            completed = true;
+          },
+          cancel: async () => {},
+          dispose: async () => {},
+        },
+      },
+    );
+    try {
+      const id = c.snapshot().activeProjectId;
+      assetId = c
+        .referenceLibrary(id, true)
+        .add(createCanvas(100, 100).toBuffer("image/png"), "Fixture").id;
+      await c.diagnose();
+      await c.setCloudAllowed(true);
+      await c.send("Inspect twice");
+      expect(completed).toBe(true);
+    } finally {
+      await c.dispose();
+    }
+  });
   it("rejects private, mapped, metadata, reserved and unsafe URL destinations", () => {
     for (const ip of [
       "127.0.0.1",

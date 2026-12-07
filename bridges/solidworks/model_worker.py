@@ -21,6 +21,8 @@ import base64
 from project_files import ProjectFiles
 from reference_files import resolve_step
 from geometry_inspection import inspect_geometry, InspectionError
+from body_scope import choose_body
+from cad_lease import native_serialized
 
 sys.path.insert(0, str(Path(__file__).parent / 'vendor'))
 import pythoncom
@@ -62,9 +64,9 @@ def validate_steps(steps):
     allowed = {
       'box': {'action','name','width','height','depth'}, 'cylinder': {'action','name','diameter','height'},
       'disc': {'action','name','diameter','thickness'}, 'profile': {'action','name','points','depth','cornerRadius'},
-      'hole': {'action','name','diameter','face','center','depth'}, 'pocket': {'action','name','points','face','depth','cornerRadius'},
-      'fillet': {'action','name','radius','edges'}, 'chamfer': {'action','name','distance','edges'},
-      'shell': {'action','thickness','openFace'}, 'dimension': {'action','dimension','value'},
+      'hole': {'action','name','diameter','face','center','depth','bodyName'}, 'pocket': {'action','name','points','face','depth','cornerRadius','bodyName'},
+      'fillet': {'action','name','radius','edges','bodyName'}, 'chamfer': {'action','name','distance','edges','bodyName'},
+      'shell': {'action','thickness','openFace','bodyName'}, 'dimension': {'action','dimension','value'},
       'linear_pattern': {'action','count','spacing','direction','feature'},
       'revolve': {'action','name','points','angle'}, 'loft': {'action','name','profiles','heights'},
     }
@@ -101,6 +103,55 @@ def validate_steps(steps):
             else: require(isinstance(value, str) and len(value) <= 512, 'INVALID_PLAN', 'Invalid feature parameter.')
 
 class BoundSession(SolidWorksSession):
+    def _body_inventory(self):
+        return [binding.wrap(body,self._mod.IBody2) for body in self._require_part().GetBodies2(0,False) or ()]
+    def _scoped_body(self,name):
+        resolved=getattr(self,'_plan_body_aliases',{}).get(name,name)
+        return choose_body(self._body_inventory(),resolved,require)
+    def _solid_body(self):
+        if getattr(self,'_enforce_body_scope',False):return self._scoped_body(getattr(self,'_feature_body_name',None))
+        return super()._solid_body()
+    @contextlib.contextmanager
+    def body_scope(self,name,enforce):
+        scoped=self._scoped_body(name) if enforce else None
+        before=self._body_inventory() if enforce else []
+        require(len(before)<=100,'BODY_SCOPE_LIMIT','A modelling stage supports at most 100 solid bodies.')
+        original_name=str(scoped.Name) if scoped is not None else None
+        others={str(body.Name):tuple(float(v) for v in body.GetMassProperties(1.0)[:4]) for body in before if str(body.Name)!=original_name}
+        self._enforce_body_scope,self._feature_body_name=enforce,name
+        scope={}
+        try:
+            yield scope
+            if scoped is not None:
+                after=self._body_inventory()
+                for other_name,old in others.items():
+                    matches=[body for body in after if str(body.Name)==other_name]
+                    require(len(matches)==1,'BODY_SCOPE_CHANGED','A feature changed another solid body. This stage is rejected and its new feature will be removed.')
+                    current=matches[0].GetMassProperties(1.0)
+                    require(all(math.isclose(a,float(b),rel_tol=1e-10,abs_tol=1e-15) for a,b in zip(old,current[:4])),'BODY_SCOPE_CHANGED','A feature affected another solid body. This stage is rejected and its new feature will be removed.')
+                affected=[body for body in after if str(body.Name) not in others]
+                require(len(affected)==1,'BODY_SCOPE_CHANGED','This scoped feature split or removed its target body. Inspect and revise the stage.')
+                if name is not None:
+                    current_name=str(affected[0].Name)
+                    aliases=getattr(self,'_plan_body_aliases',{})
+                    for alias,target in list(aliases.items()):
+                        if target==original_name:aliases[alias]=current_name
+                    aliases[name]=current_name
+                    self._plan_body_aliases=aliases
+                    scope.update(requestedBodyName=name,currentBodyName=current_name,otherBodiesUnchanged=True)
+        finally:
+            self._enforce_body_scope,self._feature_body_name=False,None
+            self._selected_support_face=None
+    def _select_face_through(self,body,normal,side,point_mm,label):
+        face=super()._select_face_through(body,normal,side,point_mm,label)
+        require(self._off_face_mm(face,point_mm)<=self._ON_FACE_TOLERANCE_MM,'POINT_OUTSIDE_BODY_FACE','The feature point lies outside the selected body face. Inspect its actual face and coordinates before revising this stage.')
+        self._selected_support_face=face
+        return face
+    def _model_to_sketch_uv(self,sketch,x_m,y_m,z_m,face):
+        selected=getattr(self,'_selected_support_face',None)
+        if selected is not None:
+            require(self._off_face_mm(selected,[x_m*1000,y_m*1000,z_m*1000])<=self._ON_FACE_TOLERANCE_MM,'POINT_OUTSIDE_BODY_FACE','A profile point lies outside the selected body face.')
+        return super()._model_to_sketch_uv(sketch,x_m,y_m,z_m,face)
     def _configure_for_automation(self): pass  # preferences are changed only temporarily around an approved plan
     def _reattach_if_gone(self):
         if self._sw is not None: self._sw.GetProcessID()  # never silently reconnect a running task
@@ -118,6 +169,7 @@ class BoundSession(SolidWorksSession):
         return super()._select_edges(body,selector)
 
 class Driver:
+    require_native=staticmethod(require)
     def __init__(self, workspace):
         pids = processes()
         require(len(pids) == 1, 'NOT_READY', 'Start exactly one licensed SOLIDWORKS instance, then check connections.')
@@ -151,6 +203,7 @@ class Driver:
             present.add(match)
             path=model.GetPathName()
             owner=self.owners.get(match) or self.saved_owner(path)
+            asset=None
             if owner and path:
                 try: require(Path(path).resolve().parent==self.folder(owner), 'EXTERNAL_PATH','Document was saved outside its project.')
                 except (Fault,ValueError): owner=None;self.owners.pop(match,None);self.owned.discard(match)
@@ -159,7 +212,7 @@ class Driver:
                 self.owned.add(match)
                 asset=self.repository(owner).find_path(Path(path).resolve()) if path else None
                 if asset:self.models[match]=asset['modelId']
-            output.append(dict(id=match, name=model.GetTitle(), path=path, modified=bool(model.GetSaveFlag()), writable=bool(owner), projectId=owner, kind={1:'part',2:'assembly',3:'drawing'}.get(int(model.GetType()),'part')))
+            output.append(dict(id=match, name=model.GetTitle(), path=path, modified=bool(model.GetSaveFlag()), writable=bool(owner), projectId=owner, modelId=self.models.get(match),assetId=asset['id'] if asset else None,kind={1:'part',2:'assembly',3:'drawing'}.get(int(model.GetType()),'part')))
         self.documents = {key: model for key, model in self.documents.items() if key in present}
         self.owned.intersection_update(present)
         self.owners={key:owner for key,owner in self.owners.items() if key in present}
@@ -220,6 +273,7 @@ class Driver:
         temporary.replace(manifest)
         return self.repository(project_id).register(path,'working',model_id,label or Path(path).stem)
 
+    @native_serialized
     def probe(self):
         return dict(id=self.id, program='solidworks', label='SOLIDWORKS', installed=True, running=True,
                     connected=True, ready=True, version=self.session._revision(), capabilities=OPERATIONS,
@@ -309,6 +363,12 @@ class Driver:
                     validation=dict(passed=bool(bodies) and not errors and all(b['checkCode']==0 for b in bodies), checks=checks))
 
     def step(self, step):
+        with self.session.body_scope(step.get('bodyName'),step['action'] in ('hole','pocket','fillet','chamfer','shell')) as scope:
+            result=self._step_scoped(step)
+        if scope and isinstance(result,dict):result['bodyScope']=scope
+        return result
+
+    def _step_scoped(self,step):
         s, action = self.session, step['action']
         name = step.get('name')
         if action == 'box': return s.add_box(step['width'], step['height'], step['depth'], name)
@@ -326,7 +386,11 @@ class Driver:
         if action == 'linear_pattern': return s.add_linear_pattern(step['count'],step['spacing'],step['direction'],step['feature'])
         raise Fault('NOT_SUPPORTED','Feature action is not supported.')
 
+    @native_serialized
     def execute(self, request, cancelled=None):
+        # Body aliases live only inside one reviewed plan, never across revisions.
+        self.session._plan_body_aliases={}
+        require(not(cancelled and cancelled()),'CANCELLED','Stopped before native operation admission.')
         require(not (cancelled and cancelled()), 'CANCELLED', 'Cancelled before the native plan started.')
         operation, args, bound = request['operation'], request['arguments'], request['binding']
         require(operation in OPERATIONS, 'NOT_SUPPORTED', 'Operation is not supported.')
@@ -415,7 +479,7 @@ class Driver:
             def progress(message):
                 sys.__stdout__.write(json.dumps(dict(progress=message))+'\n')
                 sys.__stdout__.flush()
-            return dict(ok=True,data=self.view.snapshot(self.documents[document_id],document_id,cancelled or (lambda:False),progress))
+            return dict(ok=True,data=self.view.snapshot(self.documents[document_id],document_id,cancelled or (lambda:False),progress,args.get('detail','auto')))
         if operation=='inspect_reference':return dict(ok=True,data=self.view.inspect(self.documents[document_id],document_id,args['reference']))
         if operation=='measure_references':return dict(ok=True,data=self.view.measure(self.documents[document_id],document_id,args))
         if operation=='get_assembly_structure':
@@ -487,6 +551,8 @@ class Driver:
             validate_steps(args['steps'])
             checkpoint = self.checkpoint(document_id, folder)
             completed = []
+            expected_stamp=int(self.documents[document_id].GetUpdateStamp())
+            configuration=self.view.configuration(self.documents[document_id])
             old = self.session._sw.GetUserPreferenceToggle(SW_TOGGLE_INPUT_DIM_VAL_ON_CREATE)
             try:
                 self.session._sw.SetUserPreferenceToggle(SW_TOGGLE_INPUT_DIM_VAL_ON_CREATE, False)
@@ -497,9 +563,11 @@ class Driver:
                     self.refresh()
                     require(document_id in self.documents, 'DOCUMENT_CLOSED', 'The part was closed during the plan.')
                     self.session._model = self.documents[document_id]
+                    require(int(self.documents[document_id].GetUpdateStamp())==expected_stamp and self.view.configuration(self.documents[document_id])==configuration,'MODEL_CHANGED_DURING_PLAN','The bound model/configuration changed outside this plan. The next feature was not started; inspect the retained partial part and checkpoint.')
                     result = self.session.run_guarded(self.step, step)
                     require(result.get('ok') is True, 'FEATURE_FAILED','Native feature failed.')
                     completed.append(dict(index=index, action=step['action'], result=result))
+                    expected_stamp=int(self.documents[document_id].GetUpdateStamp())
                 self.session.run_guarded(self.session.rebuild)
                 details = self.details(document_id)
                 require(details['validation']['passed'], 'VALIDATION_FAILED','Native checks failed; inspect the partial part and checkpoint.')
@@ -589,6 +657,7 @@ def main():
     highest_execute_id=0
     incoming=queue.Queue(maxsize=32)
     cancellations=set()
+    parent_closed=threading.Event()
     def reader():
         try:
             for line in sys.stdin:
@@ -599,7 +668,9 @@ def main():
                         continue
                 except Exception: pass
                 incoming.put(line)
-        finally: incoming.put(None)
+        finally:
+            parent_closed.set()
+            incoming.put(None)
     threading.Thread(target=reader,name='stdio-input',daemon=True).start()
     while True:
         line=incoming.get()
@@ -631,7 +702,7 @@ def main():
                     require(call_id>highest_execute_id,'REQUEST_EXPIRED','This old request cannot be replayed. Inspect the current model.')
                     highest_execute_id=call_id
                     task_id=str(message['request'].get('taskId',''))
-                    try: value=driver.execute(message['request'],lambda:task_id in cancellations)
+                    try: value=driver.execute(message['request'],lambda:task_id in cancellations or parent_closed.is_set())
                     except Fault as exc: value=dict(ok=False,error=dict(code=exc.code,message=str(exc)),data=exc.data,checkpointId=exc.checkpoint)
                     except Exception as exc: value=dict(ok=False,error=dict(code='NATIVE_FAILED',message=str(exc)))
                     finally: cancellations.discard(task_id)

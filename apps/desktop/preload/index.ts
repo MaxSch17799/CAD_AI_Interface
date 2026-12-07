@@ -1,6 +1,13 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopApi, AppEvent } from "../../../packages/shared-types/src";
 const api: DesktopApi = {
+  acknowledgeRecovery: (mode) =>
+    ipcRenderer.invoke("cad:acknowledge-recovery", mode),
+  importWorkbook: () => ipcRenderer.invoke("project:import-workbook"),
+  answerQuestion: (id, answer) =>
+    ipcRenderer.invoke("project:answer", id, answer),
+  workbench: (name, args) =>
+    ipcRenderer.invoke("project:workbench", name, args),
   listReferences: (projectId) =>
     ipcRenderer.invoke("references:list", projectId),
   attachReferences: (projectId) =>

@@ -114,6 +114,44 @@ async function start() {
     });
   }
   handle("app:snapshot", () => controller.snapshot());
+  handle("cad:acknowledge-recovery", (mode) =>
+    controller.acknowledgeRecovery(
+      z.enum(["inspected", "abandon-new"]).optional().parse(mode),
+    ),
+  );
+  handle("project:import-workbook", async () => {
+    if (controller.snapshot().busy)
+      throw new Error("Wait for the current task before importing a workbook.");
+    const projectId = controller.snapshot().activeProjectId;
+    const selected = await dialog.showOpenDialog(window, {
+      title: "Import one engineering worksheet",
+      properties: ["openFile"],
+      filters: [{ name: "Excel workbook", extensions: ["xlsx"] }],
+    });
+    if (selected.canceled || !selected.filePaths[0])
+      return {
+        ok: false,
+        error: { code: "CANCELLED", message: "Workbook import cancelled." },
+      };
+    if (controller.snapshot().activeProjectId !== projectId)
+      throw new Error("Project changed while choosing the workbook.");
+    const path = selected.filePaths[0];
+    if (statSync(path).size > 32 * 1024 * 1024)
+      throw new Error("Workbook exceeds 32 MiB.");
+    return controller.importWorkbook(readFileSync(path), basename(path));
+  });
+  handle("project:answer", (id, answer) =>
+    controller.answerQuestion(
+      z.string().uuid().parse(id),
+      z.string().trim().min(1).max(5000).parse(answer),
+    ),
+  );
+  handle("project:workbench", (name, args) =>
+    controller.workbench(
+      z.string().min(1).max(80).parse(name),
+      z.record(z.string(), z.unknown()).parse(args),
+    ),
+  );
   handle("cad:clear-selection", () => controller.clearGeometrySelection());
   handle("app:diagnose", () => controller.diagnose());
   handle("cad:launch", (program) => {
@@ -217,8 +255,17 @@ async function start() {
       properties: ["openFile", "multiSelections"],
       filters: [
         {
-          name: "Images, drawings and STEP",
-          extensions: ["png", "jpg", "jpeg", "webp", "pdf", "step", "stp"],
+          name: "Images, drawings, STEP and ZIP",
+          extensions: [
+            "png",
+            "jpg",
+            "jpeg",
+            "webp",
+            "pdf",
+            "step",
+            "stp",
+            "zip",
+          ],
         },
       ],
     });

@@ -90,6 +90,7 @@ export const featureStep = z.discriminatedUnion("action", [
   z
     .object({
       action: z.literal("hole"),
+      bodyName: z.string().min(1).max(200).optional(),
       name,
       diameter: mm,
       face,
@@ -100,6 +101,7 @@ export const featureStep = z.discriminatedUnion("action", [
   z
     .object({
       action: z.literal("pocket"),
+      bodyName: z.string().min(1).max(200).optional(),
       name,
       points: z.array(point3).min(3).max(256),
       face,
@@ -107,12 +109,31 @@ export const featureStep = z.discriminatedUnion("action", [
       cornerRadius: mm.optional(),
     })
     .strict(),
-  z.object({ action: z.literal("fillet"), name, radius: mm, edges }).strict(),
   z
-    .object({ action: z.literal("chamfer"), name, distance: mm, edges })
+    .object({
+      action: z.literal("fillet"),
+      name,
+      radius: mm,
+      edges,
+      bodyName: z.string().min(1).max(200).optional(),
+    })
     .strict(),
   z
-    .object({ action: z.literal("shell"), thickness: mm, openFace: face })
+    .object({
+      action: z.literal("chamfer"),
+      name,
+      distance: mm,
+      edges,
+      bodyName: z.string().min(1).max(200).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("shell"),
+      thickness: mm,
+      openFace: face,
+      bodyName: z.string().min(1).max(200).optional(),
+    })
     .strict(),
   z
     .object({
@@ -147,7 +168,8 @@ export const buildPartSchema = z.object({ name, steps: featureSteps }).strict();
 export const modifyPartSchema = z.object({ steps: featureSteps }).strict();
 export const inspectGeometrySchema = z
   .object({
-    kind: z.enum(["faces", "edges", "dimensions", "mass"]),
+    kind: z.enum(["faces", "edges", "dimensions", "mass", "bodies"]),
+    bodyName: z.string().min(1).max(200).optional(),
     feature: z.string().max(80).optional(),
     offset: z.number().int().min(0).max(10000).optional(),
     limit: z.number().int().min(1).max(100).optional(),
@@ -156,6 +178,11 @@ export const inspectGeometrySchema = z
   })
   .strict()
   .superRefine((args, ctx) => {
+    if (args.bodyName && args.kind !== "faces" && args.kind !== "edges")
+      ctx.addIssue({
+        code: "custom",
+        message: "bodyName applies to face and edge pages only.",
+      });
     if (
       (args.offset ?? 0) > 0 &&
       (args.updateStamp === undefined || !args.configuration)

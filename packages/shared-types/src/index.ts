@@ -71,6 +71,7 @@ export interface ViewBody {
   component?: string;
 }
 export interface CadViewport {
+  detail?: "overview" | "detailed";
   snapshotId: string;
   documentId: string;
   updateStamp: number;
@@ -124,16 +125,18 @@ export interface ToolResult {
 export interface ProjectReference {
   id: string;
   name: string;
-  kind: "image" | "pdf" | "step";
+  kind: "image" | "pdf" | "step" | "zip";
   filename: string;
   bytes: number;
   sha256: string;
   createdAt: string;
   sourceUrl?: string;
   finalUrl?: string;
+  archiveSource?: { assetId: string; sha256: string; entryPath: string };
 }
 export interface CadAdapter {
   id: CadProgram;
+  availableOperations?(): Operation[];
   probe(): Promise<CadSession[]>;
   execute(request: ToolRequest, signal?: AbortSignal): Promise<ToolResult>;
   dispose?(): Promise<void>;
@@ -192,14 +195,26 @@ export interface AgentRequest {
   effort?: string;
   threadId?: string;
   context: string;
+  initialContext?: string;
   tools: AgentTool[];
   signal?: AbortSignal;
   onStopping?: () => void;
 }
 export type AgentEvent =
+  | { type: "context_reset" }
   | { type: "text"; delta: string }
   | { type: "progress"; message: string }
   | { type: "thread"; threadId: string }
+  | {
+      type: "usage";
+      tokens: {
+        input: number;
+        cachedInput: number;
+        output: number;
+        reasoningOutput: number;
+        total: number;
+      };
+    }
   | { type: "error"; message: string }
   | { type: "completed" };
 export type ToolHandler = (
@@ -224,6 +239,24 @@ export interface Message {
   createdAt: string;
 }
 export interface Project {
+  nativeDispatches?: Array<{
+    id: string;
+    taskId: string;
+    operation: Operation;
+    binding: CadBinding;
+    startedAt: string;
+    argumentsSha256: string;
+    state: "dispatched" | "settled" | "unknown";
+    modelId?: string;
+    reviewedAt?: string;
+    resolution?: "inspected" | "abandoned-new";
+  }>;
+  recoveryRequired?: {
+    dispatchId: string;
+    message: string;
+    since: string;
+    modelId?: string;
+  };
   id: string;
   name: string;
   archivedAt?: string;
@@ -237,6 +270,39 @@ export interface Project {
   operations: OperationRecord[];
   cloudAllowed: boolean;
   cadPlans?: CadPlan[];
+  preferredCad?: CadProgram;
+  targetModelId?: string;
+  questions?: ProjectQuestion[];
+  usage?: {
+    input: number;
+    cachedInput: number;
+    output: number;
+    reasoningOutput: number;
+    total: number;
+  };
+}
+export interface ProjectQuestion {
+  id: string;
+  question: string;
+  details?: string;
+  options: string[];
+  allowOther: boolean;
+  createdAt: string;
+  status: "pending" | "answered" | "cancelled";
+  answer?: string;
+  answeredAt?: string;
+  resumedAt?: string;
+  action?: {
+    kind: "peli-download";
+    sourceUrl: string;
+    downloadUrl: string;
+    terms: string;
+    termsSha256: string;
+    name: string;
+    state: "pending" | "dispatched" | "completed" | "failed";
+    referenceId?: string;
+    error?: string;
+  };
 }
 export interface CadPlan {
   id: string;
@@ -307,7 +373,7 @@ export interface AppSnapshot {
   task?: {
     id: string;
     projectId: string;
-    kind: "ai" | "cad";
+    kind: "ai" | "cad" | "workspace";
     operation?: Operation;
     label: string;
     startedAt: string;
@@ -320,6 +386,10 @@ export type AppEvent =
   | { type: "progress"; message: string; timestamp: string; taskId?: string }
   | { type: "error"; message: string };
 export interface DesktopApi {
+  acknowledgeRecovery(mode?: "inspected" | "abandon-new"): Promise<void>;
+  importWorkbook(): Promise<ToolResult>;
+  answerQuestion(id: string, answer: string): Promise<void>;
+  workbench(name: string, args: Record<string, unknown>): Promise<ToolResult>;
   listReferences(projectId: string): Promise<ProjectReference[]>;
   attachReferences(projectId: string): Promise<ProjectReference[]>;
   previewReference(

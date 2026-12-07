@@ -7,6 +7,7 @@ import {
   renameSync,
   realpathSync,
   statSync,
+  unlinkSync,
 } from "node:fs";
 import { join, dirname, extname } from "node:path";
 import { createRequire } from "node:module";
@@ -21,6 +22,9 @@ import type {
   ToolResult,
 } from "../../../packages/shared-types/src";
 import { fetchPublic, publicUrl } from "./reference-network";
+import { inspectArchive, extractArchive } from "./project-archive";
+import { guardedDirectory, atomicJson, readRegular } from "./project-workspace";
+import { gatedCadUrl } from "./download-agreement";
 
 const id = z.string().uuid();
 const point = z.tuple([
@@ -44,6 +48,8 @@ const schemas = {
     })
     .strict(),
   list_references: z.object({}).strict(),
+  inspect_archive: z.object({ assetId: id }).strict(),
+  extract_archive: z.object({ assetId: id }).strict(),
   view_reference: z
     .object({
       assetId: id,
@@ -69,7 +75,11 @@ const descriptions: Record<keyof typeof schemas, string> = {
   read_reference_page:
     "Read a public manufacturer/reference page as untrusted text, links and image URLs. Does not execute scripts or accept terms/login. Use built-in web search first to find authoritative sources; follow returned public CAD/image/PDF links yourself before asking the user to fetch files.",
   download_reference:
-    "Download a public PNG/JPEG/WebP, PDF or STEP into this project's reference library. Returns an immutable assetId and source/hash. No login, executable files, ZIP extraction or arbitrary local paths. Downloading is not CAD import; use import_reference_step for a reviewed new native part.",
+    "Download a public PNG/JPEG/WebP, PDF, STEP or ZIP into this project's reference library. Returns an immutable assetId and source/hash. Use inspect_archive and extract_archive for ZIP packages. No login or arbitrary local paths. Downloading is not CAD import; use import_reference_step for a reviewed new native part.",
+  inspect_archive:
+    "Inspect the complete inventory of a project ZIP, with path, entry type and expansion-budget validation. No file execution or recursive extraction.",
+  extract_archive:
+    "Extract a project ZIP into immutable project files. All entries are checked before publication. Supported image/PDF/STEP entries are indexed as references with archive provenance; native files remain available in the batch but are not executed or imported automatically. Safe to retry indexing.",
   list_references:
     "List this project's downloaded or locally attached reference assets, sources and hashes. Works without a CAD target.",
   view_reference:
@@ -92,6 +102,12 @@ export function detectReference(bytes: Buffer): {
   kind: ProjectReference["kind"];
   extension: string;
 } {
+  if (
+    [0x04034b50, 0x06054b50].includes(
+      bytes.length >= 4 ? bytes.readUInt32LE(0) : 0,
+    )
+  )
+    return { kind: "zip", extension: "zip" };
   if (
     bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
   )
@@ -121,7 +137,7 @@ const assetSchema = z
   .object({
     id,
     name: z.string().min(1).max(160),
-    kind: z.enum(["image", "pdf", "step"]),
+    kind: z.enum(["image", "pdf", "step", "zip"]),
     filename: z.string(),
     bytes: z
       .number()
@@ -132,6 +148,14 @@ const assetSchema = z
     createdAt: z.string(),
     sourceUrl: z.string().optional(),
     finalUrl: z.string().optional(),
+    archiveSource: z
+      .object({
+        assetId: id,
+        sha256: z.string().regex(/^[a-f0-9]{64}$/),
+        entryPath: z.string().max(240),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 const hash = (bytes: Buffer) =>
@@ -142,7 +166,7 @@ export class ReferenceLibrary {
   constructor(workspace: string, projectId: string) {
     id.parse(projectId);
     this.root = join(workspace, "projects", projectId, "references");
-    mkdirSync(this.root, { recursive: true });
+    guardedDirectory(this.root);
     this.assertRoot();
   }
   private assertRoot() {
@@ -156,7 +180,7 @@ export class ReferenceLibrary {
       ? z
           .array(assetSchema)
           .max(200)
-          .parse(JSON.parse(readFileSync(path, "utf8")))
+          .parse(JSON.parse(readRegular(path, 2_000_000).toString("utf8")))
       : [];
   }
   resolve(assetId: string) {
@@ -167,10 +191,13 @@ export class ReferenceLibrary {
       asset.filename !==
         asset.id +
           "." +
-          { image: extname(asset.filename).slice(1), pdf: "pdf", step: "step" }[
-            asset.kind
-          ] ||
-      !new RegExp(`^${asset.id}\\.(png|jpg|webp|pdf|step)$`).test(
+          {
+            image: extname(asset.filename).slice(1),
+            pdf: "pdf",
+            step: "step",
+            zip: "zip",
+          }[asset.kind] ||
+      !new RegExp(`^${asset.id}\\.(png|jpg|webp|pdf|step|zip)$`).test(
         asset.filename,
       )
     )
@@ -192,7 +219,13 @@ export class ReferenceLibrary {
       throw new Error("Reference integrity check failed.");
     return { asset, path, bytes };
   }
-  add(bytes: Buffer, name: string, sourceUrl?: string, finalUrl?: string) {
+  add(
+    bytes: Buffer,
+    name: string,
+    sourceUrl?: string,
+    finalUrl?: string,
+    archiveSource?: ProjectReference["archiveSource"],
+  ) {
     if (!bytes.length || bytes.length > 32 * 1024 * 1024)
       throw new Error("Reference size must be between 1 byte and 32 MiB.");
     const type = detectReference(bytes),
@@ -205,7 +238,13 @@ export class ReferenceLibrary {
           "Reference image exceeds 40 megapixels or has invalid dimensions.",
         );
     }
-    const duplicate = assets.find((a) => a.sha256 === sha256);
+    const duplicate = assets.find(
+      (a) =>
+        a.sha256 === sha256 &&
+        (!archiveSource ||
+          (a.archiveSource?.assetId === archiveSource.assetId &&
+            a.archiveSource.entryPath === archiveSource.entryPath)),
+    );
     if (duplicate) return duplicate;
     if (assets.length >= 200)
       throw new Error("This project has reached its 200-reference limit.");
@@ -220,6 +259,7 @@ export class ReferenceLibrary {
       createdAt: new Date().toISOString(),
       ...(sourceUrl ? { sourceUrl: publicUrl(sourceUrl).href } : {}),
       ...(finalUrl ? { finalUrl: publicUrl(finalUrl).href } : {}),
+      ...(archiveSource ? { archiveSource } : {}),
     };
     writeFileSync(join(this.root, asset.filename), bytes, { flag: "wx" });
     assets.push(asset);
@@ -230,6 +270,10 @@ export class ReferenceLibrary {
   }
   async render(assetId: string, pageNumber = 1) {
     const { asset, bytes } = this.resolve(assetId);
+    if (asset.kind === "zip")
+      throw new Error(
+        "This is a ZIP package. Inspect or extract its contents first.",
+      );
     if (asset.kind === "step")
       throw new Error(
         "This is STEP geometry. Select Create a new SOLIDWORKS part and propose import_reference_step to inspect it natively.",
@@ -327,8 +371,120 @@ export class ReferenceLibrary {
       const args = schemas[name as keyof typeof schemas].parse(raw) as any;
       if (name === "list_references")
         return { ok: true, data: { references: this.list() } };
+      if (name === "inspect_archive" || name === "extract_archive") {
+        const { asset, bytes } = this.resolve(args.assetId);
+        if (asset.kind !== "zip") throw new Error("Select a ZIP reference.");
+        if (name === "inspect_archive")
+          return { ok: true, data: { entries: await inspectArchive(bytes) } };
+        const batchRoot = guardedDirectory(join(this.root, "extracted"));
+        const manifestPath = join(batchRoot, `${asset.id}.json`);
+        let batch: {
+          sourceSha256: string;
+          entries: Array<{
+            path: string;
+            filename: string;
+            sha256: string;
+            bytes: number;
+            referenceId?: string;
+            indexError?: string;
+          }>;
+        };
+        if (existsSync(manifestPath)) {
+          batch = JSON.parse(
+            readRegular(manifestPath, 1_000_000).toString("utf8"),
+          );
+          if (
+            batch.sourceSha256 !== asset.sha256 ||
+            !Array.isArray(batch.entries) ||
+            batch.entries.length > 500
+          )
+            throw new Error("Archive batch integrity check failed.");
+        } else {
+          const extracted = await extractArchive(bytes, signal);
+          signal?.throwIfAborted();
+          batch = { sourceSha256: asset.sha256, entries: [] };
+          // Internally generated names preserve every payload, including unsupported native formats.
+          const written: string[] = [];
+          try {
+            for (const entry of extracted) {
+              const filename = `${randomUUID()}.bin`;
+              writeFileSync(join(batchRoot, filename), entry.bytes, {
+                flag: "wx",
+                flush: true,
+              });
+              written.push(join(batchRoot, filename));
+              batch.entries.push({
+                path: entry.path,
+                filename,
+                sha256: hash(entry.bytes),
+                bytes: entry.bytes.length,
+              });
+            }
+            atomicJson(manifestPath, batch);
+          } catch (error) {
+            for (const path of written) if (existsSync(path)) unlinkSync(path);
+            throw error;
+          }
+        }
+        for (const entry of batch.entries) {
+          signal?.throwIfAborted();
+          if (!/^[a-f0-9-]{36}\.bin$/.test(entry.filename))
+            throw new Error("Invalid archive batch filename.");
+          const payload = readRegular(
+            join(batchRoot, entry.filename),
+            32 * 1024 * 1024,
+          );
+          if (hash(payload) !== entry.sha256 || payload.length !== entry.bytes)
+            throw new Error("Extracted file integrity check failed.");
+          try {
+            const type = detectReference(payload);
+            if (type.kind === "zip") {
+              entry.indexError =
+                "Nested ZIP retained; recursive extraction is not automatic.";
+              continue;
+            }
+            const indexed = this.add(
+              payload,
+              entry.path,
+              asset.sourceUrl,
+              asset.finalUrl,
+              {
+                assetId: asset.id,
+                sha256: asset.sha256,
+                entryPath: entry.path,
+              },
+            );
+            entry.referenceId = indexed.id;
+            delete entry.indexError;
+          } catch (error) {
+            entry.indexError =
+              error instanceof Error ? error.message : String(error);
+          }
+        }
+        atomicJson(manifestPath, batch);
+        return {
+          ok: true,
+          data: {
+            archiveId: asset.id,
+            ...batch,
+            notice:
+              "Payloads committed; reference indexing is idempotent and can be retried. Unsupported formats are retained, not executed.",
+          },
+        };
+      }
       if (name === "read_reference_page") {
-        const result = await fetchPublic(args.url, signal, 3 * 1024 * 1024);
+        const result = await fetchPublic(
+          args.url,
+          signal,
+          3 * 1024 * 1024,
+          0,
+          (url) => {
+            if (gatedCadUrl(url.href))
+              throw new Error(
+                "Use download_agreement_reference for this manufacturer CAD file.",
+              );
+          },
+        );
         if (!/html|text\//i.test(result.contentType))
           throw new Error("This URL is a file. Use download_reference.");
         const $ = load(result.bytes.toString("utf8"));
@@ -380,7 +536,26 @@ export class ReferenceLibrary {
         };
       }
       if (name === "download_reference") {
-        const result = await fetchPublic(args.url, signal);
+        if (gatedCadUrl(args.url))
+          throw new Error(
+            "This Pelican CAD file is listed under a manufacturer agreement. Use download_agreement_reference with the downloads page and this exact file URL.",
+          );
+        const result = await fetchPublic(
+          args.url,
+          signal,
+          32 * 1024 * 1024,
+          0,
+          (url) => {
+            if (gatedCadUrl(url.href))
+              throw new Error(
+                "Use download_agreement_reference for this manufacturer CAD file.",
+              );
+          },
+        );
+        if (gatedCadUrl(result.finalUrl))
+          throw new Error(
+            "The download redirects to gated Pelican CAD content. Use download_agreement_reference.",
+          );
         signal?.throwIfAborted();
         return {
           ok: true,

@@ -1,0 +1,27 @@
+"""Local upgrade evidence only. Reads the application's project DB, never provider auth."""
+import hashlib,json,os,sqlite3,sys
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+artifacts=root/'artifacts';artifacts.mkdir(exist_ok=True)
+source=Path(os.environ['APPDATA'])/'CAD Copilot'/'workspace'/'projects.db'
+backup=artifacts/'pre-0.8-upgrade.db'
+def open_readonly(path):return sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)
+def records(db):return {id:json.loads(data) for id,data in db.execute('select id,data from projects')}
+if sys.argv[1]=='backup':
+    if backup.exists():raise RuntimeError('Upgrade backup already exists; preserve the first evidence.')
+    with open_readonly(source) as src,sqlite3.connect(backup) as dst:src.backup(dst)
+    print(json.dumps(dict(backupCreated=True,projects=len(records(open_readonly(backup))))))
+elif sys.argv[1]=='compare':
+    with open_readonly(backup) as before,open_readonly(source) as after:
+        a,b=records(before),records(after)
+        assert a.keys()==b.keys(),'Project membership changed.'
+        assert before.execute('select key,data from preferences order by key').fetchall()==after.execute('select key,data from preferences order by key').fetchall(),'Preferences changed.'
+        changes={}
+        for id in a:
+            changed=[k for k in a[id].keys()|b[id].keys() if a[id].get(k)!=b[id].get(k)]
+            assert set(changed)<={'binding','targetModelId','threadId','preferredCad','updatedAt'},(id,changed)
+            if changed:changes[id]=changed
+        report=dict(passed=True,projectCount=len(a),preferencesExact=True,conversationsPlansConsentExact=True,identityMigrationFields=changes,backupSha256=hashlib.sha256(backup.read_bytes()).hexdigest())
+        (artifacts/'upgrade-preservation-0.8.json').write_text(json.dumps(report,indent=2))
+        print(json.dumps(report))
+else:raise ValueError('Use backup or compare.')

@@ -119,14 +119,14 @@ export function CadModelView({
     separationMm?: number;
     angularToleranceDegrees: number;
   }>();
-  async function refresh() {
+  async function refresh(detail: "auto" | "detailed" = "auto") {
     if (!enabled || latest.current.busy || reading.current) return;
     reading.current = true;
     const token = ++generation.current;
     setLoading(true);
     setError("");
     try {
-      const result = await latest.current.run("get_viewport", {});
+      const result = await latest.current.run("get_viewport", { detail });
       if (token !== generation.current) return;
       if (!result.ok)
         throw new Error(result.error?.message ?? "Native preview unavailable.");
@@ -809,7 +809,9 @@ export function CadModelView({
         </button>
         <button
           className={measuring ? "active" : ""}
-          disabled={!mesh || busy || selecting || assembly}
+          disabled={
+            !mesh || busy || selecting || assembly || mesh.detail === "overview"
+          }
           aria-pressed={measuring}
           onClick={() => {
             setMeasuring((v) => !v);
@@ -823,6 +825,17 @@ export function CadModelView({
         </button>
       </div>
       <div className="cad-view-stage">
+        {mesh?.detail === "overview" && (
+          <div className="preview-detail">
+            <span>Lightweight preview · exact selection loads separately</span>
+            <button
+              disabled={busy || loading}
+              onClick={() => void refresh("detailed")}
+            >
+              Load detailed geometry
+            </button>
+          </div>
+        )}
         {tree && mesh && (
           <div className="cad-body-tree" aria-label="Model body tree">
             <small>SOLID BODIES</small>
