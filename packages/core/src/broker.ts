@@ -40,6 +40,7 @@ export class ToolBroker {
     signal: AbortSignal,
     projectId?: string,
     expectedUpdateStamp?: number,
+    expectedConfiguration?: string,
   ): Promise<ToolResult> {
     binding = { ...binding };
     const fail = (code: string, message: string): ToolResult => ({
@@ -139,6 +140,9 @@ export class ToolBroker {
         ...(adapter.id === "solidworks" && projectId ? { projectId } : {}),
         ...(adapter.id === "solidworks" && expectedUpdateStamp !== undefined
           ? { expectedUpdateStamp }
+          : {}),
+        ...(adapter.id === "solidworks" && expectedConfiguration !== undefined
+          ? { expectedConfiguration }
           : {}),
       };
       // Do not abort transport after native execution starts: wait for its outcome, then stop subsequent calls.

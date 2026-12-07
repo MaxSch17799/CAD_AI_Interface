@@ -9,6 +9,7 @@ import type {
   Approval,
   ApprovalDecision,
   CadPlan,
+  CadWorkflow,
   CadAdapter,
   CadBinding,
   Diagnostics,
@@ -39,6 +40,12 @@ import {
 } from "./workbench";
 import { CadLifecycle, defaultCad } from "./cad-lifecycle";
 import { launchCad } from "./cad-launcher";
+import {
+  workflowTool,
+  workflowSchema,
+  identity,
+} from "../../../packages/core/src/cad-workflow";
+import { assertWorkflow, executeWorkflow, workflowHash } from "./cad-workflow";
 import {
   inspectDownloadAgreement,
   type DownloadAction,
@@ -72,7 +79,7 @@ export class Controller {
     sessions: [],
     providers: [],
     platform: process.platform,
-    appVersion: "0.8.0",
+    appVersion: "0.9.0",
     python: "Not probed; FreeCAD uses its own embedded Python.",
     timestamp: "",
   };
@@ -144,6 +151,15 @@ export class Controller {
           q.action.state = "failed";
           q.action.error =
             "Download interrupted after dispatch. No automatic replay occurred; request a fresh agreement to retry.";
+          recovered = true;
+        }
+      for (const workflow of project.cadWorkflows ?? [])
+        if (workflow.status === "running") {
+          workflow.status = "interrupted";
+          workflow.error =
+            "Application closed during a stage. Inspect the retained model and request a new workflow; no stage was replayed.";
+          for (const stage of workflow.stages)
+            if (stage.status === "running") stage.status = "interrupted";
           recovered = true;
         }
       if (recovered) this.store.save(project);
@@ -499,6 +515,7 @@ export class Controller {
               plan.feedback =
                 "Discarded when the engineer selected a fresh target after interrupted native work.";
             }
+          this.revokeWorkflows(p);
           for (const question of p.questions ?? [])
             if (
               question.status === "pending" ||
@@ -1068,6 +1085,14 @@ export class Controller {
       );
     this.applyDefault(p);
     const pendingPlan = p.cadPlans?.find((plan) => plan.status === "pending");
+    const pendingWorkflow = p.cadWorkflows?.find((w) => w.status === "pending");
+    if (
+      pendingWorkflow &&
+      /^(?:i\s+)?approv(?:e|ed)(?:\s+(?:it|the\s+(?:plan|workflow)))?[.!]?$/i.test(
+        prompt.trim(),
+      )
+    )
+      return this.reviewWorkflow(pendingWorkflow.id, "approve");
     if (
       pendingPlan &&
       /^(?:i\s+)?approv(?:e|ed)(?:\s+(?:it|the\s+plan))?[.!]?$/i.test(
@@ -1217,6 +1242,19 @@ export class Controller {
           status: plan.status,
           error: plan.result?.error,
         })),
+        recentWorkflows: p.cadWorkflows?.slice(-3).map((w) => ({
+          id: w.id,
+          summary: w.spec.summary,
+          status: w.status,
+          stages: w.stages.map((s, i) => ({
+            title: w.spec.stages[i]?.title,
+            status: s.status,
+            checks: s.checks,
+          })),
+          error: w.error,
+        })),
+        workflowPolicy:
+          "For complex native part modelling prefer propose_cad_workflow: small verifiable stages with absolute volume/size tolerances and native saves. A paused workflow continues only through its Continue button. Failed/interrupted stages cannot be replayed; inspect and propose remaining work against current geometry.",
       });
       const initialContext = JSON.stringify({
         conversation: p.messages.slice(0, -2).slice(-12),
@@ -1227,6 +1265,18 @@ export class Controller {
         ...referenceTools,
         ...discoverTools(operations),
       ];
+      if (
+        this.config.mode !== "ask" &&
+        p.preferredCad === "solidworks" &&
+        targetDocument?.kind !== "assembly" &&
+        [
+          "build_part",
+          "modify_part",
+          "validate_model",
+          "save_project_part",
+        ].every((op) => operations.includes(op as Operation))
+      )
+        tools.unshift(workflowTool);
       if (this.config.mode === "plan" || this.config.mode === "advanced") {
         const proposal = proposalTool(operations);
         if (proposal) tools.unshift(proposal);
@@ -1382,6 +1432,7 @@ export class Controller {
           if (
             p.recoveryRequired &&
             (name === "propose_cad_plan" ||
+              name === "propose_cad_workflow" ||
               writeOperations.has(name as Operation))
           )
             return {
@@ -1439,6 +1490,7 @@ export class Controller {
             };
           if (
             name === "propose_cad_plan" ||
+            name === "propose_cad_workflow" ||
             ((this.config.mode === "plan" || this.config.mode === "advanced") &&
               writeOperations.has(name as Operation))
           ) {
@@ -1451,13 +1503,16 @@ export class Controller {
                       operation: name,
                       arguments: args,
                     };
-              const result = await this.proposePlan(
-                proposal,
-                binding,
-                p,
-                operations,
-                taskId,
-              );
+              const result =
+                name === "propose_cad_workflow"
+                  ? await this.proposeWorkflow(args, binding, p, taskId)
+                  : await this.proposePlan(
+                      proposal,
+                      binding,
+                      p,
+                      operations,
+                      taskId,
+                    );
               proposalMade = result.ok;
               if (proposalMade) {
                 const taskAbort = this.abort;
@@ -1505,6 +1560,254 @@ export class Controller {
       this.notifyIdle();
     }
   }
+  private revokeWorkflows(project: Project) {
+    for (const w of project.cadWorkflows ?? [])
+      if (w.status === "pending" || w.status === "paused") {
+        w.status = "declined";
+        w.feedback =
+          "Remaining stages revoked by a newer plan or fresh target.";
+      }
+  }
+  private async proposeWorkflow(
+    raw: unknown,
+    binding: CadBinding,
+    project: Project,
+    taskId: string,
+  ): Promise<ToolResult> {
+    const spec = workflowSchema.parse(raw);
+    const session = this.diagnostics.sessions.find(
+      (s) => s.id === binding.sessionId,
+    );
+    if (
+      this.config.mode === "ask" ||
+      session?.program !== "solidworks" ||
+      !session.ready ||
+      ![
+        "build_part",
+        "modify_part",
+        "get_model_state",
+        "validate_model",
+        "save_project_part",
+      ].every((op) => session.capabilities.includes(op as Operation)) ||
+      session.documents.find((d) => d.id === binding.documentId)?.kind ===
+        "assembly"
+    )
+      throw new Error(
+        "Staged workflows require a ready SOLIDWORKS part target and modelling permission.",
+      );
+    if (
+      (binding.documentId === "__new__") !==
+      (spec.stages[0]!.operation === "build_part")
+    )
+      throw new Error(
+        "Use build_part first for a new target, or modify_part for an existing owned part.",
+      );
+    let initialIdentity;
+    if (binding.documentId !== "__new__") {
+      const state = await this.broker.execute(
+        "get_model_state",
+        {},
+        binding,
+        taskId,
+        "ask",
+        this.abort!.signal,
+        project.id,
+      );
+      if (!state.ok) return state;
+      initialIdentity = identity(state.data, project.id);
+    }
+    this.revokeWorkflows(project);
+    for (const plan of project.cadPlans ?? [])
+      if (plan.status === "pending") {
+        plan.status = "declined";
+        plan.feedback = "Superseded by a staged workflow.";
+      }
+    const workflow: CadWorkflow = {
+      id: randomUUID(),
+      spec,
+      binding: { ...binding },
+      initialIdentity,
+      sha256: "",
+      createdAt: new Date().toISOString(),
+      status: "pending",
+      stages: spec.stages.map(() => ({ status: "unstarted" })),
+    };
+    workflow.sha256 = workflowHash(workflow);
+    project.cadWorkflows = [...(project.cadWorkflows ?? []), workflow].slice(
+      -20,
+    );
+    this.store.save(project);
+    this.progress(
+      "Staged workflow ready for review. Approval includes geometry checks and native saves; no stage has started.",
+    );
+    this.publish();
+    return {
+      ok: true,
+      data: {
+        status: "awaiting_approval",
+        workflowId: workflow.id,
+        message:
+          "Review buttons are displayed. End this turn; approval runs the exact stored stages without another AI turn.",
+      },
+    };
+  }
+  async reviewWorkflow(
+    id: string,
+    decision: "approve" | "continue" | "decline" | "changes",
+    feedback?: string,
+    expectedStage?: number,
+  ) {
+    if (this.busy)
+      throw new Error("Wait for the current task before reviewing a workflow.");
+    const p = this.project(),
+      w = p.cadWorkflows?.find((w) => w.id === id);
+    if (p.archivedAt)
+      throw new Error("Restore the project before continuing work.");
+    if (!w || !["pending", "paused"].includes(w.status))
+      throw new Error(
+        "This workflow is no longer waiting for review. Failed stages cannot be replayed.",
+      );
+    if (decision === "decline" || decision === "changes") {
+      if (decision === "changes" && !feedback?.trim())
+        throw new Error("Describe the requested changes.");
+      w.status = decision === "changes" ? "changes_requested" : "declined";
+      w.feedback = feedback?.trim();
+      this.store.save(p);
+      this.publish();
+      if (decision === "changes")
+        await this.send(
+          `Inspect current geometry and propose a revised staged workflow for remaining work: ${w.spec.summary}\nRequested changes: ${w.feedback}\nPrevious remaining stages are revoked. Do not repeat completed features.`,
+        );
+      return;
+    }
+    if (p.recoveryRequired) throw new Error(p.recoveryRequired.message);
+    if (this.config.mode === "ask")
+      throw new Error("Choose Plan first before running a workflow.");
+    if ((decision === "approve") !== (w.status === "pending"))
+      throw new Error(
+        "Use Continue for a paused workflow; approval is single use.",
+      );
+    if (
+      decision === "continue" &&
+      expectedStage !== w.stages.findIndex((s) => s.status === "unstarted")
+    )
+      throw new Error(
+        "This Continue action belongs to an earlier milestone. Review the current stage before continuing.",
+      );
+    if (
+      JSON.stringify(p.binding) !==
+      JSON.stringify(w.currentBinding ?? w.binding)
+    )
+      throw new Error(
+        "The CAD target changed. Request a new workflow for the selected target.",
+      );
+    const session = this.diagnostics.sessions.find(
+      (s) => s.id === w.binding.sessionId,
+    );
+    if (
+      !session?.ready ||
+      !session.connected ||
+      session.program !== "solidworks"
+    )
+      throw new Error(
+        "The reviewed native session is unavailable. Reconnect and request a new workflow; it will not migrate to another session.",
+      );
+    if (workflowHash(w) !== w.sha256)
+      throw new Error("Workflow changed since review. Request a replacement.");
+    if (decision === "approve") {
+      w.approvedSha256 = w.sha256;
+      w.approvedAt = new Date().toISOString();
+    }
+    assertWorkflow(w);
+    this.busy = true;
+    this.taskProjectId = p.id;
+    this.abort = new AbortController();
+    this.task = {
+      id: randomUUID(),
+      projectId: p.id,
+      kind: "cad",
+      label: "Running reviewed CAD workflow",
+      startedAt: new Date().toISOString(),
+      stopping: false,
+    };
+    this.publish();
+    try {
+      await executeWorkflow(w, {
+        projectId: p.id,
+        signal: this.abort.signal,
+        persist: () => {
+          this.store.save(p);
+          this.publish();
+        },
+        progress: (label) => {
+          if (this.task) this.task.label = label;
+          this.progress(label);
+          this.publish();
+        },
+        execute: async (operation, args, binding, expected) => {
+          if (p.recoveryRequired && writeOperations.has(operation))
+            return {
+              ok: false,
+              error: {
+                code: "RECOVERY_REQUIRED",
+                message: p.recoveryRequired.message,
+              },
+            };
+          const parsed = operationSchemas[operation].parse(args) as Record<
+            string,
+            unknown
+          >;
+          // A single broker approval covers only this exact command in the immutable reviewed workflow.
+          if (writeOperations.has(operation))
+            this.approvedPlan = {
+              id: w.id,
+              summary: w.spec.summary,
+              operation,
+              arguments: parsed,
+              binding: { ...binding },
+              createdAt: w.createdAt,
+              status: "executing",
+            };
+          try {
+            const result = await this.broker.execute(
+              operation,
+              parsed,
+              binding,
+              this.task!.id,
+              "plan",
+              this.abort!.signal,
+              p.id,
+              expected?.updateStamp,
+              expected?.configuration,
+            );
+            this.adoptResult(result, { ...binding }, p);
+            return result;
+          } finally {
+            this.approvedPlan = undefined;
+          }
+        },
+      });
+      p.messages.push({
+        id: randomUUID(),
+        role: "assistant",
+        text:
+          w.status === "completed"
+            ? `Workflow completed: ${w.spec.summary}\n\nAll stages passed the reviewed geometry checks and were saved natively.`
+            : w.status === "paused"
+              ? `Saved milestone verified. Review the model, then choose Continue with stage ${w.stages.filter((s) => s.status === "verified").length + 1}.`
+              : `Workflow stopped: ${w.error}\n\nCompleted stages and the partial model are retained. Failed operations will not be replayed.`,
+        createdAt: new Date().toISOString(),
+      });
+    } finally {
+      this.busy = false;
+      this.task = undefined;
+      this.taskProjectId = undefined;
+      this.approvedPlan = undefined;
+      this.store.save(p);
+      this.publish();
+      this.notifyIdle();
+    }
+  }
   private async proposePlan(
     raw: unknown,
     binding: CadBinding,
@@ -1513,6 +1816,7 @@ export class Controller {
     taskId: string,
   ): Promise<ToolResult> {
     const proposal = parseProposal(raw, operations);
+    this.revokeWorkflows(project);
     if (
       ["build_part", "create_mounting_plate", "import_reference_step"].includes(
         proposal.operation,

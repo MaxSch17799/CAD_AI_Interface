@@ -227,6 +227,14 @@ async function start() {
       z.string().trim().min(1).max(5000).optional().parse(feedback),
     ),
   );
+  handle("cad:review-workflow", (id, decision, feedback, expectedStage) =>
+    controller.reviewWorkflow(
+      z.string().uuid().parse(id),
+      z.enum(["approve", "continue", "decline", "changes"]).parse(decision),
+      z.string().trim().min(1).max(5000).optional().parse(feedback),
+      z.number().int().min(0).max(7).optional().parse(expectedStage),
+    ),
+  );
   handle("project:folder", () => {
     const folder = join(
       directory,

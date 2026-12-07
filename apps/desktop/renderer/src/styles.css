@@ -1272,6 +1272,32 @@ summary {
   max-height: 120px;
   overflow: auto;
 }
+.workflow-card .workflow-stages {
+  padding-left: 22px;
+}
+.workflow-card .workflow-stages > li {
+  margin: 12px 0;
+}
+.workflow-card .workflow-stages strong {
+  display: inline;
+}
+.workflow-card .workflow-stages p {
+  margin: 5px 0;
+}
+.workflow-card details {
+  margin: 7px 0;
+}
+.workflow-card textarea {
+  display: block;
+  width: 100%;
+  min-height: 54px;
+  margin: 7px 0;
+}
+.workflow-card[data-status="failed"],
+.workflow-card[data-status="interrupted"] {
+  border-color: #b28a52;
+  background: color-mix(in srgb, #b28a52 12%, var(--panel));
+}
 .approval > div {
   display: flex;
   gap: 8px;

@@ -23,6 +23,7 @@ from reference_files import resolve_step
 from geometry_inspection import inspect_geometry, InspectionError
 from body_scope import choose_body
 from cad_lease import native_serialized
+from revision_guard import revision, guard_revision
 
 sys.path.insert(0, str(Path(__file__).parent / 'vendor'))
 import pythoncom
@@ -337,6 +338,7 @@ class Driver:
 
     def details(self, document_id):
         model = self.documents[document_id]
+        before_revision = revision(model)
         self.session._model = model
         tree = self.session.list_features()
         features = [dict(id='feature:'+str(i), **row) for i,row in enumerate(tree['features'])]
@@ -355,11 +357,12 @@ class Driver:
                   dict(requirement='Native feature errors', status='failed' if errors else 'passed', measured=len(errors), expected=0, method='IFeature.GetErrorCode2 (warnings retained separately)'),
                   dict(requirement='Fully defined sketches', status='warning' if tree['under_defined_sketches'] else 'passed', measured=len(tree['under_defined_sketches']), expected=0, method='Native sketch constraint status'),
                   dict(requirement='Design intent and functional suitability', status='not_evaluated', method='Geometry checks do not establish all requested features, dice balance, manufacturing suitability or strength.')]
-        configuration = model.ConfigurationManager.ActiveConfiguration
-        return dict(documentId=document_id, documentName=model.GetTitle(), name=model.GetTitle(), path=model.GetPathName(),
-                    modified=bool(model.GetSaveFlag()), writable=document_id in self.owned, projectId=self.owners.get(document_id), features=features, solidBodies=bodies,
-                    configuration=configuration.Name if configuration else None, units='mm / mm^3',
-                    massProperties=props, readAt=now(), updateStamp=int(model.GetUpdateStamp()), modelId=self.models.get(document_id), underDefinedSketches=tree['under_defined_sketches'],
+        title, path, modified = model.GetTitle(), model.GetPathName(), bool(model.GetSaveFlag())
+        require(revision(model) == before_revision, 'MODEL_CHANGED_DURING_READ', 'The model or configuration changed during inspection. Read the model again before preparing a plan.')
+        return dict(documentId=document_id, documentName=title, name=title, path=path,
+                    modified=modified, writable=document_id in self.owned, projectId=self.owners.get(document_id), features=features, solidBodies=bodies,
+                    configuration=before_revision[1], units='mm / mm^3',
+                    massProperties=props, readAt=now(), updateStamp=before_revision[0], modelId=self.models.get(document_id), underDefinedSketches=tree['under_defined_sketches'],
                     validation=dict(passed=bool(bodies) and not errors and all(b['checkCode']==0 for b in bodies), checks=checks))
 
     def step(self, step):
@@ -472,8 +475,7 @@ class Driver:
         else:
             require(document_id in self.documents, 'DOCUMENT_CLOSED', 'The selected native document is no longer open.')
             self.session._model = self.documents[document_id]
-        if request.get('expectedUpdateStamp') is not None:
-            require(request['expectedUpdateStamp']==int(self.documents[document_id].GetUpdateStamp()),'PLAN_STALE','The model changed after this plan was prepared. Request a revised plan before applying it.')
+        guard_revision(self.documents[document_id], request, require)
         require(int(self.documents[document_id].GetType())==1 or operation in ('get_model_state','get_selection','get_viewport','get_assembly_structure'),'PART_WORKFLOW_REQUIRED','Assemblies currently support viewing and native structure inspection. Part modelling, export and checkpoint tools do not apply to an assembly.')
         if operation=='get_viewport':
             def progress(message):

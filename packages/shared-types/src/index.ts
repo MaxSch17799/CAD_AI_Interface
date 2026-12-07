@@ -113,6 +113,7 @@ export interface ToolRequest {
   taskId: string;
   projectId?: string;
   expectedUpdateStamp?: number;
+  expectedConfiguration?: string;
 }
 export interface ToolResult {
   ok: boolean;
@@ -270,6 +271,7 @@ export interface Project {
   operations: OperationRecord[];
   cloudAllowed: boolean;
   cadPlans?: CadPlan[];
+  cadWorkflows?: CadWorkflow[];
   preferredCad?: CadProgram;
   targetModelId?: string;
   questions?: ProjectQuestion[];
@@ -321,6 +323,55 @@ export interface CadPlan {
   feedback?: string;
   result?: ToolResult;
   expectedUpdateStamp?: number;
+}
+export interface CadIdentity {
+  documentId: string;
+  modelId: string;
+  configuration: string;
+  updateStamp: number;
+}
+export interface CadWorkflowSpec {
+  summary: string;
+  pauseBetweenStages: boolean;
+  stages: Array<{
+    title: string;
+    operation: "build_part" | "modify_part";
+    arguments: Record<string, unknown>;
+    checks: {
+      bodyCount: number;
+      volumeMm3: { expected: number; tolerance: number };
+      sizeMm?: { expected: Vec3; tolerance: number };
+    };
+  }>;
+}
+export interface CadWorkflow {
+  id: string;
+  spec: CadWorkflowSpec;
+  binding: CadBinding;
+  initialIdentity?: CadIdentity;
+  sha256: string;
+  createdAt: string;
+  approvedSha256?: string;
+  approvedAt?: string;
+  status:
+    | "pending"
+    | "running"
+    | "paused"
+    | "completed"
+    | "declined"
+    | "changes_requested"
+    | "failed"
+    | "interrupted";
+  feedback?: string;
+  currentBinding?: CadBinding;
+  lastVerified?: CadIdentity;
+  error?: string;
+  stages: Array<{
+    status: "unstarted" | "running" | "verified" | "failed" | "interrupted";
+    write?: ToolResult;
+    checks?: ValidationCheck[];
+    save?: ToolResult;
+  }>;
 }
 export interface ApprovalDecision {
   allow: boolean;
@@ -419,6 +470,12 @@ export interface DesktopApi {
     id: string,
     decision: "approve" | "decline" | "changes",
     feedback?: string,
+  ): Promise<void>;
+  reviewWorkflow(
+    id: string,
+    decision: "approve" | "continue" | "decline" | "changes",
+    feedback?: string,
+    expectedStage?: number,
   ): Promise<void>;
   onEvent(listener: (event: AppEvent) => void): () => void;
   openProjectFolder(): Promise<void>;

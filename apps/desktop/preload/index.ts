@@ -34,6 +34,14 @@ const api: DesktopApi = {
     ipcRenderer.invoke("cad:approve", id, allow, feedback),
   reviewPlan: (id, decision, feedback) =>
     ipcRenderer.invoke("cad:review-plan", id, decision, feedback),
+  reviewWorkflow: (id, decision, feedback, expectedStage) =>
+    ipcRenderer.invoke(
+      "cad:review-workflow",
+      id,
+      decision,
+      feedback,
+      expectedStage,
+    ),
   onEvent: (listener) => {
     const handler = (_: Electron.IpcRendererEvent, event: AppEvent) =>
       listener(event);

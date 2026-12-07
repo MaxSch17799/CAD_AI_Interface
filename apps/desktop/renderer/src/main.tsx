@@ -47,6 +47,7 @@ import { AssemblyStructure } from "./AssemblyStructure";
 import { ReferenceLibrary } from "./ReferenceLibrary";
 import { Workbench } from "./Workbench";
 import { QuestionCard } from "./QuestionCard";
+import { WorkflowCard } from "./WorkflowCard";
 import { promptBlocker } from "../../../../packages/core/src/prompt-readiness";
 import { useProjectDraft } from "./useProjectDraft";
 declare global {
@@ -1082,6 +1083,23 @@ function App() {
                 onDecline={() => act(() => api.reviewPlan(plan.id, "decline"))}
                 onChanges={(feedback) =>
                   act(() => api.reviewPlan(plan.id, "changes", feedback))
+                }
+              />
+            ))}
+            {(project.cadWorkflows ?? []).slice(-3).map((workflow) => (
+              <WorkflowCard
+                key={workflow.id}
+                workflow={workflow}
+                disabled={snapshot.busy || Boolean(project.archivedAt)}
+                stale={
+                  JSON.stringify(
+                    workflow.currentBinding ?? workflow.binding,
+                  ) !== JSON.stringify(project.binding)
+                }
+                review={(id, decision, feedback, expectedStage) =>
+                  act(() =>
+                    api.reviewWorkflow(id, decision, feedback, expectedStage),
+                  )
                 }
               />
             ))}
