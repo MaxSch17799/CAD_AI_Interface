@@ -115,3 +115,57 @@ it("imports one bounded worksheet, translates data rows and ignores cached formu
     ),
   ).rejects.toThrow(/one.*worksheet/);
 }, 45000);
+it("retains blank tails and source types while visible XLSX edits invalidate old metadata", async () => {
+  const workspace = new ProjectWorkspace(
+    mkdtempSync(join(tmpdir(), "table-blank-tails-")),
+    randomUUID(),
+  );
+  const made = await createTable(
+    workspace,
+    {
+      columns: [{ label: "Input", unit: "mm" }, { label: "Blank" }],
+      rows: [
+        ["=1+1", null],
+        [{ literal: "=1+1" }, null],
+        [2, null],
+        ["2", null],
+        [false, null],
+        [0, null],
+        [null, null],
+      ],
+    },
+    "Blank tails",
+  );
+  const output = await exportWorkbook(workspace, made.artifact.id),
+    book = new ExcelJS.Workbook();
+  await book.xlsx.load(readFileSync(output.path) as any);
+  (
+    book.getWorksheet("_CAD_Copilot")! as unknown as { orderNo: number }
+  ).orderNo = 0;
+  const unchanged = await importWorkbook(
+    workspace,
+    Buffer.from(await book.xlsx.writeBuffer()),
+    "Unchanged blank tails",
+  );
+  expect(unchanged.table.rows).toEqual(made.table.rows);
+  expect(unchanged.table.columns[0]!.unit).toBe("mm");
+  const sheet = book.getWorksheet("Engineering table")!;
+  sheet.getCell("A2").value = { formula: "1+1", result: 999 };
+  sheet.getCell("A4").value = "2";
+  sheet.getCell("A5").value = 2;
+  sheet.getCell("A9").value = "Appended";
+  const edited = await importWorkbook(
+    workspace,
+    Buffer.from(await book.xlsx.writeBuffer()),
+    "Edited",
+  );
+  expect(edited.table.rows[0]![0]).toBe("=1+1");
+  expect(edited.evaluation.cells[0][0].result).toBe("2");
+  expect(edited.table.rows[1]![0]).toEqual({ literal: "=1+1" });
+  expect(edited.table.rows[2]![0]).toBe("2");
+  expect(edited.table.rows[3]![0]).toBe(2);
+  expect(edited.table.rows[4]![0]).toBe(false);
+  expect(edited.table.rows[5]![0]).toBe(0);
+  expect(edited.table.rows[7]![0]).toBe("Appended");
+  expect(edited.table.columns[0]!.unit).toBeUndefined();
+}, 30000);

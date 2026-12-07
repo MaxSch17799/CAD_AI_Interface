@@ -24,7 +24,10 @@ const {parentPort,workerData}=require('node:worker_threads');
    const saved=JSON.parse(json),t=saved.table;
    if(saved.format!=='engineering-table-v1'||!Array.isArray(t?.columns)||!Array.isArray(t?.rows)||t.columns.length>26||t.rows.length>100)throw Error('Invalid CAD table metadata dimensions.');
    const plain=v=>v&&typeof v==='object'?v.literal:v;
-   const matches=sheet.rowCount===t.rows.length+1&&sheet.columnCount===t.columns.length&&t.columns.every((c,i)=>sheet.getCell(1,i+1).value===c.label+(c.unit?' ['+c.unit+']':''))&&t.rows.every((row,r)=>row.every((v,c)=>JSON.stringify(sheet.getCell(r+2,c+1).value??null)===JSON.stringify(plain(v)??null)));
+   // Excel omits trailing blank cells/rows, or retains formatting beyond the data.
+   // Compare source values (including types), never display text or cached formula results.
+   let outside=false;sheet.eachRow((row,r)=>row.eachCell((cell,c)=>{if((r>t.rows.length+1||c>t.columns.length)&&cell.value!=null)outside=true;}));
+   const matches=!outside&&t.columns.every((c,i)=>sheet.getCell(1,i+1).value===c.label+(c.unit?' ['+c.unit+']':''))&&t.rows.every((row,r)=>Array.isArray(row)&&row.length===t.columns.length&&row.every((v,c)=>JSON.stringify(sheet.getCell(r+2,c+1).value??null)===JSON.stringify(plain(v)??null)));
    if(matches){parentPort.postMessage({ok:true,table:t,notice:'Recovered original formula/literal intent and unit/source metadata; recalculated without trusting cached results.'});return;}
  }
  const columns=Array.from({length:sheet.columnCount},(_,i)=>({label:sheet.getCell(1,i+1).text.slice(0,100)||String.fromCharCode(65+i)}));
