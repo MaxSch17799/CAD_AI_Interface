@@ -1,5 +1,11 @@
 # SOLIDWORKS setup and workflow
 
+Version 0.8 defaults new projects to installed SOLIDWORKS and starts one instance when native work needs it. A running but unready process is polled, never used as a reason to launch another instance. Native dialogs and licence/template setup still need attention. Unique saved project models reconnect by project/model identity; unsaved/external files are not guessed from their title. Unknown write receipts survive restart and require inspection plus acknowledgement before new plans.
+
+CAD Copilot helpers share a Windows native-process mutex. A second helper fails before probe/execute while the first holds it. Losing the parent connection stops the next feature; a started COM operation can still finish. For interrupted new-part creation, the recovery card offers an explicit fresh-target choice after native review, retaining the partial part and unknown receipt while discarding old pending continuations. External plugins/native UI do not participate in this mutex.
+
+Large parts initially use a whole-part display mesh. Choose **Load detailed geometry** for exact face/edge picks; this remains bounded and may be slow. **Model details → Read solid bodies** exposes current names/centroids/volumes. Multi-solid hole/pocket/finishing/shell plans require `bodyName`; body auto-renaming is tracked only within one plan, so inspect again between stages. Native cut scoping, outside-face rejection and collateral-body rollback were qualified on synthetic blocks; arbitrary molded cases, all finishing/shell combinations and articulated assemblies are not thereby qualified.
+
 SOLIDWORKS 2025 Student Edition (revision 33.3.0) is qualified on this machine. Maker/Connected and other versions remain unverified. No registry repair, licence change or elevated registration was needed.
 
 ## Setup

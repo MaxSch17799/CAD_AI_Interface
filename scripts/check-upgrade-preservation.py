@@ -22,6 +22,9 @@ elif sys.argv[1]=='compare':
             assert set(changed)<={'binding','targetModelId','threadId','preferredCad','updatedAt'},(id,changed)
             if changed:changes[id]=changed
         report=dict(passed=True,projectCount=len(a),preferencesExact=True,conversationsPlansConsentExact=True,identityMigrationFields=changes,backupSha256=hashlib.sha256(backup.read_bytes()).hexdigest())
+        raw_before=dict(before.execute('select id,data from projects'))
+        raw_after=dict(after.execute('select id,data from projects'))
+        report['exactProjectPayloads']=sum(raw_before[id]==raw_after[id] for id in raw_before)
         (artifacts/'upgrade-preservation-0.8.json').write_text(json.dumps(report,indent=2))
         print(json.dumps(report))
 else:raise ValueError('Use backup or compare.')

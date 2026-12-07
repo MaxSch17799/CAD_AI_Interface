@@ -1,6 +1,6 @@
 # Setup completed on this development machine
 
-The 0.7.1 reliability patch adds distinct local CAD activity and bounded native inspection/dimension pages. It retains the desktop shortcut and existing runtime setup. Automatic program selection/start/rebinding and ZIP/calculation tools remain on the [implementation plan](engineering-workbench-plan.md).
+Version 0.8 retains the desktop shortcut and runtime setup, adding Workbench documents/calculations/tables, ZIP tools and persistent questions. New targets default to installed SOLIDWORKS and start it on demand for CAD work; explicit FreeCAD choices remain. Verified saved project models can reconnect by identity. Unverified unsaved/external documents still need deliberate selection/copy. See the [workbench guide](workbench.md).
 
 The official, hash-verified FreeCAD 26.3 portable build is installed at:
 

@@ -2,13 +2,13 @@
 
 A local Windows desktop engineering workspace built with Electron, React and TypeScript. Codex and CAD connect through separate adapters. This is an early development version implementing the first proof-of-concept slice of the [project brief](PROJECT_BRIEF.txt), not the completed universal engineering platform.
 
-Version 0.7.1 distinguishes local inspection from AI activity, adds bounded native geometry/dimension pages, reuses unchanged dimension inventories and makes CAD helper timeouts/reconnect requirements explicit. See the [reliability audit](docs/reliability-audit-2026-12-06.md) and [engineering workbench implementation plan](docs/engineering-workbench-plan.md) for the investigated failures, planned question/ZIP/calculation tools and delivery order.
+Version 0.8 adds persistent question/choice cards, reviewed manufacturer downloads, guarded ZIP extraction, revisioned project documents, unit calculations and editable engineering tables with XLSX import/export. New projects prefer installed SOLIDWORKS; native startup occurs when a CAD operation needs it. Large parts get a lightweight 3D preview, while exact topology loads separately. Native write receipts survive restart and unknown outcomes block further edits pending inspection. Read the [workbench guide](docs/workbench.md), [implementation progress](docs/engineering-workbench-plan.md) and [validation report](docs/validation-0.8-2026-12-07.md).
 
 Version 0.7 adds autonomous public reference research/downloads, actual image/PDF vision, a persistent References library with page previews/zoom, calibrated orthographic estimates and reviewed standalone STEP import into native SOLIDWORKS parts. It retains desktop Codex discovery, drafts, native measurements, the interactive 3D workspace, face sketches, review cards and persistent native recovery. Assembly editing and faithful arbitrary photo-to-CAD reconstruction remain open. See [reference workflow](docs/reference-workflow.md) and [research findings](docs/reference-research-2026-12-06.md).
 
 ## Open the installed app
 
-Double-click **CAD Copilot** on the Windows desktop or in the Start Menu. The app is installed per user under `%LOCALAPPDATA%\Programs\CAD Copilot`; Node, npm and a terminal are unnecessary for this installed build. CAD applications and providers remain separate installations. Run **Check connections**, then use **Open** beside an installed, stopped CAD application.
+Double-click **CAD Copilot** on the Windows desktop or in the Start Menu. The per-user installation needs no terminal. CAD applications and providers remain separate installations. Connection checks select a new-part default when the project has no target. An explicit FreeCAD choice is retained. Existing unsaved/external models still require deliberate selection; verified saved project models can reconnect by their model identity, without following the active native document.
 
 ## Develop and build
 

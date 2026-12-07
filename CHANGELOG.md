@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.0 - 2026-12-07
+
+- Added persistent question/option/change cards and official App Server user-input handling. One answer resumes one request; shutdown recovery retains pending questions without stale RPC IDs. CAD approval remains separate.
+- Added a Pelican agreement adapter: full terms/hash/exact file, explicit acceptance, source recheck and one recorded download dispatch. Ordinary download/read tools reject its gated CAD URLs, including redirects. No generic login/challenge bypass.
+- Added immediate project folders, immutable text document revisions, ZIP inventory/CRC/expansion/path guards, retained payload batches, idempotent reference indexing and archive provenance.
+- Added bounded worker calculations, unit conversion, engineering table editing/dependencies/ranges/conditional functions, clear errors/staleness, explicit literals, and XLSX import/export with source preservation and formula intent metadata. Cached Excel results are discarded.
+- Added SOLIDWORKS defaults/demand-driven startup, unique owned-model reconnection, and approved unstarted new-part continuation against a newly ready session. Existing native plans/picks remain revision/session bound.
+- Persisted native write receipts before dispatch and blocked unknown outcomes across restart until inspection and engineer acknowledgement. Serialized diagnostics with CAD/project tasks to prevent concurrent-probe worker loss.
+- Added a shared SOLIDWORKS helper mutex and parent-disconnect cancellation, plus explicit fresh-target recovery for interrupted new-part builds. Partial parts/unknown receipts are retained; old continuations are invalidated.
+- Preserved unsaved workbench drafts across tab/project switches and restart; disabled settings during locked tasks and separated worker initialization from calculation/workbook processing deadlines. Development and tests prepare the same bundled math runtime as the release.
+- Added usage snapshots, duplicate-call reuse, dynamic-call/repeated-failure/token budgets, twenty-minute active processing budget excluding tool/question waits, compact resume history and immutable vision reuse invalidated by compaction.
+- Added lightweight whole-part previews, explicit detailed loading, body inventory and named-body guards. Trimmed-face and other-body mass/centroid checks reject unsafe features; collateral cuts invoke guarded feature rollback. Added between-feature outside-edit checks.
+- Added service/protocol/security/state tests, real desktop workbench runners, live Codex workbench qualification and synthetic native body-scope acceptance. Retained desktop shortcuts and source-preserving upgrade workflow.
+
 ## 0.7.1 - 2026-12-06
 
 - Distinguished local CAD inspection/execution from AI generation in chat/footer activity, attached progress to its current task and prevented local cancellation from interrupting the provider. Removed an accidental literal newline marker from activity history.

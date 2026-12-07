@@ -1,6 +1,15 @@
 # Engineering workbench and reliability implementation plan
 
-6 December 2026. **Implementation plan; most work remains proposed.** Audited baseline: 0.7.0 / repository `0a731cf`. The first 0.7.1 patch separates local CAD activity from AI activity, corrects operation timing, adds bounded revision-bound inspection pages and dimension inventory reuse, and reports worker-loss recovery explicitly. It does not complete R1/R2 or introduce general decisions, ZIPs or calculations. This plan supersedes the order of the older feature backlog, while retaining its scope.
+Updated 7 December 2026 for 0.8. Audited baseline: 0.7.0 / `0a731cf`; the original requirements below remain the full plan. The 0.8 increment implements the bounded workbench services and substantial reliability/lifecycle work, with the first native body-scope guard. Advanced reference-guided features and assemblies remain open; no user Peli build was replayed. See [validation](validation-0.8-2026-12-07.md).
+
+| Workstream | Delivered in 0.8 | Remaining qualification/scope |
+| --- | --- | --- |
+| R1 | Separate AI/CAD/workspace tasks; serialized diagnostics and native-PID helper lease; parent-disconnect cancellation; pre-dispatch/outcome receipts; usage and tool/repeat/token/time guards; compact resumed context and turn-local vision reuse | Per-feature crash transactions, cost attribution for every upstream activity, broader native failure races and retention |
+| R2 | SOLIDWORKS default/explicit preference; one bounded startup admission; owned-model read reconnection by unique identity; exact unstarted new-part approval continuation | Existing-document approval migration remains conservative; unsaved/unverified targets require selection/copy; stopped-process startup and FreeCAD autostart need broader live qualification |
+| R3 | Persisted general/native-protocol questions; single answers; restart continuation; exact Pelican terms/file receipts and executor | No real agreement accepted during testing; other authenticated/interactive gates need separate adapters |
+| R4 | Immediate folders; immutable bounded text revisions; ZIP inventory/CRC/size/path checks; retained batch payloads and idempotent reference indexing | Indexing is a separate transaction; broader file formats, search/retention and project export remain future work |
+| R5 | Scalar/unit worker; editable table graph, ranges/aggregates/lazy conditionals, staleness/cycles/literals; source-preserving XLSX I/O and metadata round trips | Full Excel semantics, named/cross-sheet ranges, rich report dependencies and broader quantity/display editing remain outside the declared subset |
+| R6 | Lightweight native preview; body inventory; exact named-body stages, trimmed support-point checks, collateral-body guard/rollback and outside-edit detection | Full staged-spec executor, images on planes/overlays, richer native features, broad multi-body finishing and articulated assemblies/mates/dependency recovery |
 
 ## Intended experience
 

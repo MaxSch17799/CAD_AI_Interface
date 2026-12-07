@@ -1,5 +1,7 @@
 # FreeCAD setup and native reference workflow
 
+The 0.8 questions, files/ZIPs and local calculations/tables are independent of this adapter. An explicitly selected FreeCAD preference overrides the SOLIDWORKS default. Launch/readiness coordination is available, but this machine's FreeCAD addon restart/autostart remains unqualified; native capability remains the reference plate workflow rather than general SOLIDWORKS modelling.
+
 FreeCAD is a separate installation. The bridge runs inside its GUI process, not system Python. The reference plate, length edit, constraints, numerical validation, STEP round trips and recovery passed live on FreeCAD 26.3. See [evidence](validation-2026-12-05.md). Pure policy tests alone do not establish geometry support.
 
 ## Guided addon setup

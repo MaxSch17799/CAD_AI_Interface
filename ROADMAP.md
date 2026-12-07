@@ -1,5 +1,7 @@
 # Development roadmap
 
+0.8 implements bounded questions/downloads, project files/ZIPs and calculations/tables, plus defaults/startup, owned-model read reconnection, durable write receipts, provider budgets, large-part previews and the first body-scoped native guard. See [validation](docs/validation-0.8-2026-12-07.md). Next: staged design-spec execution with richer native features/reference-plane pictures, broader affected-body qualification, and project-owned assembly insertion/mates/dependency recovery. Generic authenticated websites, arbitrary Excel formulas and automatic replay of interrupted geometry remain unsupported.
+
 The complete requested scope is preserved in PROJECT_BRIEF.txt. Each phase must retain working builds and distinguish live results from contract/mock tests.
 
 The next delivery order is defined in the [engineering workbench and reliability plan](docs/engineering-workbench-plan.md), supported by the [0.7 reliability audit](docs/reliability-audit-2026-12-06.md) and [expanded tool research](docs/engineering-tool-research-2026-12-06.md). First: inspection/activity/recovery and usage accounting; then general chat decisions, project files/ZIPs, unit-aware calculations/tables, and staged reference-guided native modelling. The existing larger feature backlog remains below.
