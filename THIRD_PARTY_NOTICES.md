@@ -25,6 +25,9 @@ Runtime dependencies are installed through npm and pinned in package-lock.json. 
 | @napi-rs/canvas                       | MIT; licenses/napi-rs-canvas.LICENSE                   |
 | Cheerio                               | MIT; licenses/cheerio.LICENSE                          |
 | image-size                            | MIT; licenses/image-size.LICENSE                       |
+| yauzl                                 | MIT; licenses/yauzl.LICENSE                            |
+| mathjs                                | Apache-2.0; licenses/mathjs.LICENSE                     |
+| ExcelJS                               | MIT; licenses/exceljs.LICENSE                          |
 
 The embedded native model viewer uses Three.js 0.187.0 and its OrbitControls addon. Its upstream MIT notice is preserved in licenses/three.LICENSE and included with the packaged application. It renders native display tessellation; no CAD engine is bundled with it.
 

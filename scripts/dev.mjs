@@ -19,13 +19,21 @@ for (const signal of ["SIGINT", "SIGTERM"])
   });
 try {
   console.log("[dev] Building the desktop main process and preload...");
+  await import("./build-math.mjs");
   await build({
     entryPoints: ["apps/desktop/main/index.ts"],
     bundle: true,
     platform: "node",
     format: "cjs",
     outfile: "dist/main/index.cjs",
-    external: ["electron", "node:sqlite"],
+    external: [
+      "electron",
+      "node:sqlite",
+      "pdfjs-dist/*",
+      "@napi-rs/canvas",
+      "mathjs",
+      "exceljs",
+    ],
     target: "node22",
     sourcemap: true,
   });
